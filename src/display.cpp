@@ -66,7 +66,18 @@ static void SkipIntro() {
     PatchBytes(0x4af508, {0x81, 0xf9, 0xa4, 0x01, 0x00, 0x00}, {0x81, 0xf9, 0x00, 0x00, 0x00, 0x00}); // cmp ecx, 0
 }
 
+// The game has its own cutscene skip (fade out, fast-forward the script, fade in), polled in
+// the skip state machine at 0x61ec70, but only for cutscenes the profile has already seen.
+static void SkipCutscenes() {
+    // "seen before?" call -> mov eax, 1
+    PatchBytes(0x61ed2e, {0xe8, 0x9d, 0x29, 0x00, 0x00}, {0xb8, 0x01, 0x00, 0x00, 0x00});
+    // Skip buttons: the stock mask is the action button plus both mouse buttons (0xc00);
+    // add Space (0x80) and Tab (0x200).
+    PatchBytes(0x61ed11, {0x81, 0xca, 0x00, 0x0c, 0x00, 0x00}, {0x81, 0xca, 0x80, 0x0e, 0x00, 0x00});
+}
+
 void DisplayInit() {
+    if (g_cfg.skipCutscenes) SkipCutscenes();
     if (g_cfg.skipIntro) SkipIntro();
     SetProcessDPIAware(); // real pixels for the desktop mode, window size and mouse
 

@@ -95,6 +95,7 @@ static void LoadConfig() {
     g_cfg.highFps = I("Framerate", "HighFps", 1) != 0;
     g_cfg.uiScale = F("Display", "UIScale", "1.0");
     g_cfg.uiStats = I("Debug", "UIStats", 0) != 0;
+    g_cfg.skipCutscenes = I("Game", "SkipCutscenes", 1) != 0;
     g_cfg.skipIntro = I("Game", "SkipIntro", 1) != 0;
     g_cfg.stats = I("Debug", "Stats", 0) != 0;
 }
