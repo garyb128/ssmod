@@ -17,10 +17,6 @@ static_assert(sizeof(GamePad) == 0x3c, "pad layout");
 static void __cdecl hPoll() {
     ((void(__cdecl *)())0x53fba0)();
     DisplayFrame();
-    static bool f8;
-    bool d8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
-    UiDumpFrame(d8 && !f8);
-    f8 = d8;
 }
 
 // Cutscene skip. Two systems:

@@ -40,4 +40,3 @@ void DisplayInit();
 void DisplayFrame();
 void InputInit();
 void UiInit();
-void UiDumpFrame(bool start);
