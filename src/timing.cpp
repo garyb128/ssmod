@@ -79,6 +79,66 @@ static void FractionalTicks() {
     if (Mem<int>(0x9ebddc) == 0) Mem<float>(0x8bb380) = f; // game ticks stay 0 while paused
 }
 
+// Stock, "int ticks == 0" only happens when paused, so a lot of game code starts with that test
+// and then uses the float tick as its time step. In high-fps mode such code runs on one frame
+// in four and would see a quarter of a tick. TICK_DT runs `target` with the float tick set to
+// the whole int tick count, i.e. exactly what it saw at 60 fps.
+static float g_dtSaved[8];
+static uintptr_t g_dtRet[8];
+static int g_dtDepth;
+static void __cdecl DtEnter(uintptr_t ret) {
+    int i = g_dtDepth++ & 7, n = Mem<int>(0x8bb378);
+    g_dtRet[i] = ret, g_dtSaved[i] = Mem<float>(0x8bb380);
+    if (n > 0) Mem<float>(0x8bb380) = (float)n;
+}
+static uintptr_t __cdecl DtLeave() {
+    int i = --g_dtDepth & 7;
+    Mem<float>(0x8bb380) = g_dtSaved[i];
+    return g_dtRet[i];
+}
+#define TICK_DT(name, target)                                   \
+    static __declspec(naked) void name() {                      \
+        __asm { pushad }                                        \
+        __asm { pushfd }                                        \
+        __asm { push dword ptr [esp + 36] }                     \
+        __asm { call DtEnter }                                  \
+        __asm { add esp, 4 }                                    \
+        __asm { popfd }                                         \
+        __asm { popad }                                         \
+        __asm { add esp, 4 }                                    \
+        __asm { mov eax, target }                               \
+        __asm { call eax }                                      \
+        __asm { sub esp, 4 }                                    \
+        __asm { pushad }                                        \
+        __asm { pushfd }                                        \
+        __asm { call DtLeave }                                  \
+        __asm { mov [esp + 36], eax }                           \
+        __asm { popfd }                                         \
+        __asm { popad }                                         \
+        __asm { ret }                                           \
+    }
+TICK_DT(hNpcAi, 0x45bb70)        // per-NPC AI, dt = float tick / 60
+TICK_DT(hEnemyManager, 0x45b880) // timers -= float tick / 60
+
+// Player input shaping (look/turn rates, movement locks): tick-gated with float-tick rates.
+// On tickless frames stock code returned without writing its two outputs, so movement went
+// through unshaped and the second output was garbage; repeat the last shaped values instead.
+static void __cdecl hInputShape(void *player, uint32_t *move, uint32_t *out) {
+    static uint32_t cMove[2], cOut[2];
+    auto orig = (void(__cdecl *)(void *, uint32_t *, uint32_t *))0x5bec50;
+    float &fg = Mem<float>(0x8bb380);
+    int n = Mem<int>(0x8bb378);
+    if (n == 0 && fg != 0) { // tickless frame, not paused
+        move[0] = cMove[0], move[1] = cMove[1], out[0] = cOut[0], out[1] = cOut[1];
+        return;
+    }
+    float saved = fg;
+    if (n > 0) fg = (float)n;
+    orig(player, move, out);
+    fg = saved;
+    if (n > 0) cMove[0] = move[0], cMove[1] = move[1], cOut[0] = out[0], cOut[1] = out[1];
+}
+
 // F9: switch a 60 fps cap on and off while playing, to compare behaviour at 60 and at the
 // configured rate.
 void TimingToggle60() {
@@ -118,4 +178,13 @@ void TimingInit() {
     for (uintptr_t a : {0x63d570, 0x63d773, 0x63d537, 0x6383b4, 0x5e2a49})
         PatchBytes(a, {0xa1, 0x78, 0xb3, 0x8b, 0x00}, {0xa1, 0x80, 0xb3, 0x8b, 0x00});
     PatchBytes(0x63b979, {0x8b, 0x3d, 0x78, 0xb3, 0x8b, 0x00}, {0x8b, 0x3d, 0x80, 0xb3, 0x8b, 0x00});
+
+    // Default gameplay camera: only float-tick-scaled smoothing inside, so let it run every
+    // frame (it was frozen on tickless frames while the player and animation moved: ghosting).
+    PatchBytes(0x442590, {0xa1, 0x78, 0xb3, 0x8b, 0x00}, {0xa1, 0x80, 0xb3, 0x8b, 0x00});
+    // RNG seed save/restore took "0 ticks" as paused and replayed the same random sequence.
+    PatchBytes(0x545e70, {0xa1, 0x78, 0xb3, 0x8b, 0x00}, {0xa1, 0x80, 0xb3, 0x8b, 0x00});
+    RetargetCall(0x5a0ba8, 0x5bec50, hInputShape);
+    RetargetCall(0x45063d, 0x45bb70, hNpcAi);
+    RetargetCall(0x545f20, 0x45b880, hEnemyManager);
 }
