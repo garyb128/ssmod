@@ -56,7 +56,18 @@ static int __cdecl hFindValidSettings(uint32_t *out, uint32_t *in, uint32_t *mat
     return hr;
 }
 
+// Boot sequence (state machine on [0x91d534], function around 0x4af280): state 1 queues the
+// two logo movies (trailers/stngf, stngc), state 2 waits 420 ticks (7 s, not skippable),
+// state 3 waits another 420 or a button, then the front end starts.
+static void SkipIntro() {
+    // The first movie call only initialises the player; the second one starts playback.
+    PatchBytes(0x4af46f, {0xe8, 0x6c, 0x00, 0x18, 0x00}, {0x90, 0x90, 0x90, 0x90, 0x90});
+    PatchBytes(0x4af4b4, {0x3d, 0xa4, 0x01, 0x00, 0x00}, {0x3d, 0x00, 0x00, 0x00, 0x00});             // cmp eax, 0
+    PatchBytes(0x4af508, {0x81, 0xf9, 0xa4, 0x01, 0x00, 0x00}, {0x81, 0xf9, 0x00, 0x00, 0x00, 0x00}); // cmp ecx, 0
+}
+
 void DisplayInit() {
+    if (g_cfg.skipIntro) SkipIntro();
     SetProcessDPIAware(); // real pixels for the desktop mode, window size and mouse
 
     DEVMODEA dm = {};

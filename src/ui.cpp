@@ -1,10 +1,12 @@
-// 2D / HUD correction in widescreen.
+// In-level HUD and text scaling.
 //
-// The game lays out 2D in pixels, scaling x by screen width and y by screen height, so at
-// wider-than-4:3 everything is stretched horizontally. All 2D goes through an immediate-mode
-// layer: Begin (0x40dcf0) locks a vertex buffer, callers write pre-transformed (XYZRHW)
-// vertices, End (0x40e100) draws them. At End, batches that do not span the full screen width
-// are squeezed back to 4:3 proportions about the screen centre (and scaled by UIScale).
+// The HUD, hint boxes and subtitles are laid out in fixed pixels sized for a 640x480 screen,
+// so at high resolutions they are tiny. Those passes are run against a virtual screen of
+// (W/s) x (H/s): the screen-size globals and the current view rectangle are divided by s for
+// the duration of the pass, and every pre-transformed (XYZRHW) vertex the pass emits through
+// the immediate-mode layer (Begin 0x40dcf0 locks, End 0x40e100 draws) is multiplied by s.
+// Edge and centre anchoring survive because the edges themselves are virtual. Front-end
+// menus never reach these passes (they render into a texture) and are left alone.
 #include "mod.h"
 #include <cfloat>
 
@@ -46,6 +48,7 @@ static void DumpSites() {
 static void __cdecl OnEnd(uintptr_t ret) {
     unsigned fvf = Mem<unsigned>(0x8dafa0);
     int count = Mem<int>(0x8daf14);
+    if (!g_cfg.uiStats) return;
     if ((fvf & 0xE) != 4 /* D3DFVF_XYZRHW */ || Mem<int>(0x8daf6c) /* deferred list */ || !g_verts || count <= 0) return;
     int stride = ((int(__stdcall *)(unsigned))0x67c721)(fvf); // D3DXGetFVFVertexSize
 
@@ -58,20 +61,99 @@ static void __cdecl OnEnd(uintptr_t ret) {
         if (v->z < z0) z0 = v->z;
         if (v->z > z1) z1 = v->z;
     }
-    bool wide = x0 <= 1 && x1 >= w - 1; // fades, backdrops, screen effects: leave full-screen
     if (g_cfg.uiStats) {
-        Record(ret, wide, z0, z1, x0, x1);
+        Record(ret, x0 <= 1 && x1 >= w - 1, z0, z1, x0, x1);
         DumpSites();
     }
-    if (wide) return;
+}
 
-    float sy = g_cfg.uiScale, sx = sy;
-    if (g_cfg.uiAspect && w * 3 > h * 4) sx *= h * 4 / (w * 3);
-    if (sx == 1 && sy == 1) return;
+// ---- virtual screen ----
+static float g_hud;   // scale while inside a virtualised pass, else 0
+static int g_depth;
+static uintptr_t g_rets[16];
+static int g_saved[12], *g_view;
+
+static float Scale() { return g_cfg.uiScale * Mem<int>(0x872504) / 480.0f; }
+
+static void __cdecl VsEnter(uintptr_t ret) {
+    g_rets[g_depth & 15] = ret;
+    if (g_depth++) return;
+    float s = Scale();
+    if (s <= 1.01f) return;
+    int *wh = &Mem<int>(0x872500);
+    g_view = Mem<int *>(0xa0a628); // x0, x1, cx, x1+1, halfW, y0, y1, cy, y1+1, halfH
+    g_saved[0] = wh[0], g_saved[1] = wh[1];
+    wh[0] = (int)(wh[0] / s), wh[1] = (int)(wh[1] / s);
+    if (g_view)
+        for (int i = 0; i < 10; i++) g_saved[2 + i] = g_view[i], g_view[i] = (int)(g_view[i] / s);
+    g_hud = s;
+}
+
+static uintptr_t __cdecl VsLeave() {
+    if (--g_depth == 0 && g_hud) {
+        Mem<int>(0x872500) = g_saved[0], Mem<int>(0x872504) = g_saved[1];
+        if (g_view)
+            for (int i = 0; i < 10; i++) g_view[i] = g_saved[2 + i];
+        g_hud = 0;
+    }
+    return g_rets[g_depth & 15];
+}
+
+// Runs `target` (any calling convention, any arguments) inside the virtual screen.
+#define VIRTUAL(name, target)                                   \
+    static void *target;                                        \
+    static __declspec(naked) void name() {                      \
+        __asm { pushad }                                        \
+        __asm { pushfd }                                        \
+        __asm { push dword ptr [esp + 36] }                     \
+        __asm { call VsEnter }                                    \
+        __asm { add esp, 4 }                                    \
+        __asm { popfd }                                         \
+        __asm { popad }                                         \
+        __asm { add esp, 4 }                                    \
+        __asm { call target }                                   \
+        __asm { sub esp, 4 }                                    \
+        __asm { pushad }                                        \
+        __asm { pushfd }                                        \
+        __asm { call VsLeave }                                    \
+        __asm { mov [esp + 36], eax }                           \
+        __asm { popfd }                                         \
+        __asm { popad }                                         \
+        __asm { ret }                                           \
+    }
+VIRTUAL(hHud, oHud)             // 0x638200 HUD root
+VIRTUAL(hHudExtra, oHudExtra)   // 0x61e860 corner indicator
+VIRTUAL(hSubtitles, oSubtitles) // 0x542d80 subtitles and letterbox text
+VIRTUAL(hMessage, oMessage)     // 0x639b50 creates a hint box (stores its centre)
+VIRTUAL(hMessage2, oMessage2)   // 0x639db0 likewise
+
+static void __cdecl ScaleVerts() {
+    unsigned fvf = Mem<unsigned>(0x8dafa0);
+    int count = Mem<int>(0x8daf14);
+    if ((fvf & 0xE) != 4 || Mem<int>(0x8daf6c) || !g_verts || count <= 0) return;
+    int stride = ((int(__stdcall *)(unsigned))0x67c721)(fvf);
     for (int i = 0; i < count; i++) {
         auto *v = (Vtx *)(g_verts + i * stride);
-        v->x = w / 2 + (v->x - w / 2) * sx;
-        v->y = h / 2 + (v->y - h / 2) * sy;
+        v->x *= g_hud, v->y *= g_hud;
+    }
+}
+
+static void __cdecl ScaleScissor(int *r) {
+    for (int i = 0; i < 4; i++) r[i] = (int)(r[i] * g_hud);
+}
+static void *oScissor;
+static __declspec(naked) void hScissor() {
+    __asm {
+        cmp dword ptr g_hud, 0
+        je done
+        pushad
+        lea eax, [esp + 36]
+        push eax
+        call ScaleScissor
+        add esp, 4
+        popad
+    done:
+        jmp oScissor
     }
 }
 
@@ -83,6 +165,10 @@ static __declspec(naked) void hEnd() {
         push dword ptr [esp + 36] // return address of End's caller
         call OnEnd
         add esp, 4
+        cmp dword ptr g_hud, 0
+        je skip
+        call ScaleVerts
+    skip:
         popfd
         popad
         jmp oEnd
@@ -90,7 +176,15 @@ static __declspec(naked) void hEnd() {
 }
 
 void UiInit() {
-    if (!g_cfg.uiAspect && g_cfg.uiScale == 1 && !g_cfg.uiStats) return;
+    if (!g_cfg.uiScale && !g_cfg.uiStats) return;
     oEnd = Hook(0x40e100, {0xa1, 0xa4, 0xaf, 0x8d, 0x00}, hEnd);
-    if (oEnd) RetargetCall(0x40de69, 0x40ca00, hLock);
+    if (!oEnd || !RetargetCall(0x40de69, 0x40ca00, hLock) || !g_cfg.uiScale) return;
+    oScissor = Hook(0x40d3a0, {0x8b, 0x4c, 0x24, 0x0c, 0x8b, 0x44, 0x24, 0x10}, hScissor);
+    if (!oScissor) return;
+    oHud = (void *)0x638200, oHudExtra = (void *)0x61e860, oSubtitles = (void *)0x542d80;
+    RetargetCall(0x545011, 0x638200, hHud);
+    RetargetCall(0x545016, 0x61e860, hHudExtra);
+    RetargetCall(0x546163, 0x542d80, hSubtitles);
+    oMessage = Hook(0x639b50, {0x53, 0x55, 0x8b, 0x6c, 0x24, 0x14}, hMessage);
+    oMessage2 = Hook(0x639db0, {0x8b, 0x44, 0x24, 0x0c, 0x8b, 0x4c, 0x24, 0x08}, hMessage2);
 }
