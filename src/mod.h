@@ -12,6 +12,7 @@ struct Config {
     bool windowed, vsync, widescreen;
     float uiScale; // in-level HUD/text size relative to a 480-line screen; 0 = stock
     bool skipCutscenes; // cutscenes can be skipped on first viewing too
+    bool letterbox; // black bars during cutscenes (stock)
     bool skipIntro; // no publisher/developer logo movies at startup
     bool uiStats;  // log 2D batch statistics per call site
 };
