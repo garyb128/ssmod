@@ -164,9 +164,19 @@ static void __cdecl ScaleVerts() {
     int count = Mem<int>(0x8daf14);
     if ((fvf & 0xE) != 4 || Mem<int>(0x8daf6c) || !g_verts || count <= 0) return;
     int stride = ((int(__stdcall *)(unsigned))0x67c721)(fvf);
+    // Screen effects drawn in the same pass (cinematic blur/feedback) sample a copy of the
+    // frame, with texture coordinates derived from the same virtual pixel positions: those
+    // must grow with the quad or the effect shows only the top-left 1/s of the image.
+    int tex = Mem<int>(0x8da4d0);
+    bool frameCopy = (fvf & 0xF00) == 0x100 && stride >= 24 &&
+                     (tex == Mem<int>(0x8da4e0) || tex == Mem<int>(0x8da4e4) || tex == Mem<int>(0x8da4e8));
     for (int i = 0; i < count; i++) {
         auto *v = (Vtx *)(g_verts + i * stride);
         v->x *= g_hud, v->y *= g_hud;
+        if (frameCopy) {
+            auto *uv = (float *)((uint8_t *)v + stride - 8);
+            uv[0] *= g_hud, uv[1] *= g_hud;
+        }
     }
 }
 
