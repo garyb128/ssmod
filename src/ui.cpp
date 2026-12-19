@@ -202,6 +202,7 @@ REAL(hBlurB, 0x4d3060)
 VIRTUAL(hHud, oHud)             // 0x638200 HUD root
 VIRTUAL(hHudExtra, oHudExtra)   // 0x61e860 corner indicator
 VIRTUAL(hSubtitles, oSubtitles) // 0x542d80 subtitles and letterbox text
+VIRTUAL(hHints, oHints)         // 0x63a480 hint box layout (target Y from the view bottom)
 VIRTUAL(hMessage, oMessage)     // 0x639b50 creates a hint box (stores its centre)
 VIRTUAL(hMessage2, oMessage2)   // 0x639db0 likewise
 
@@ -273,6 +274,8 @@ void UiInit() {
     RetargetCall(0x545011, 0x638200, hHud);
     RetargetCall(0x545016, 0x61e860, hHudExtra);
     RetargetCall(0x546163, 0x542d80, hSubtitles);
+    oHints = (void *)0x63a480;
+    JumpTo(0x630340, {0xe9, 0x3b, 0xa1, 0x00, 0x00}, hHints);
     RetargetCall(0x542dde, 0x4d2df0, hBlurA);
     RetargetCall(0x542e09, 0x4d3060, hBlurB);
     oMessage = Hook(0x639b50, {0x53, 0x55, 0x8b, 0x6c, 0x24, 0x14}, hMessage);
