@@ -1,5 +1,6 @@
 // Resolution override, windowed / vsync control, hor+ widescreen.
 #include "mod.h"
+#include <cmath>
 #include <cstdio>
 
 // The game derives its projection aspect as (H * 1/3) / (W * 1/4) and then multiplies by
@@ -14,6 +15,15 @@ static const uintptr_t kAspectSites[] = {
 
 static int &ScreenW() { return Mem<int>(0x872500); }
 static int &ScreenH() { return Mem<int>(0x872504); }
+
+// [Display] FOV: SetCamProj(near, far, aspect, fovDegrees), vertical field of view. Scaled
+// through the tangent so the picture widens by exactly the factor at any base angle.
+static void(__cdecl *oSetCamProj)(float, float, float, float);
+static void __cdecl hSetCamProj(float zNear, float zFar, float aspect, float fov) {
+    const float kHalfRad = 3.14159265f / 360;
+    float f = atanf(tanf(fov * kHalfRad) * g_cfg.fov) / kHalfRad;
+    oSetCamProj(zNear, zFar, aspect, f > 1 && f < 170 ? f : fov);
+}
 
 void DisplayFrame() {
     if (g_cfg.widescreen && ScreenW() > 0 && ScreenH() > 0) g_aspectK = 0.25f * ScreenW() / ScreenH();
@@ -109,6 +119,8 @@ void DisplayInit() {
     WideUvFix();
     if (g_cfg.skipCutscenes) SkipCutscenes();
     if (g_cfg.skipIntro) SkipIntro();
+    if (g_cfg.fov > 0 && g_cfg.fov != 1)
+        oSetCamProj = (decltype(oSetCamProj))Hook(0x4433a0, {0xa1, 0x28, 0xa6, 0xa0, 0x00}, hSetCamProj);
     if (g_cfg.removeLetterboxing) {
         // Cinematics: the two bar quads (cdecl, the caller pops the arguments later).
         PatchBytes(0x542ffe, {0xe8, 0x2d, 0xfd, 0xec, 0xff}, {0x90, 0x90, 0x90, 0x90, 0x90});

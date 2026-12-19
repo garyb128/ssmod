@@ -92,6 +92,7 @@ static void LoadConfig() {
     g_cfg.vsync = I("Display", "VSync", 1) != 0;
     g_cfg.widescreen = I("Display", "Widescreen", 1) != 0;
     g_cfg.uiScale = F("Display", "UIScale", "1.0");
+    g_cfg.fov = F("Display", "FOV", "1.0");
     g_cfg.uiStats = I("Debug", "UIStats", 0) != 0;
     g_cfg.skipCutscenes = I("Game", "SkipCutscenes", 1) != 0;
     g_cfg.removeLetterboxing = I("Game", "RemoveLetterboxing", 1) != 0;

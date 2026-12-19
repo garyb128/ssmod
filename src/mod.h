@@ -11,6 +11,7 @@ struct Config {
     int width, height, refresh; // 0 = use the desktop mode
     bool windowed, vsync, widescreen;
     float uiScale; // in-level HUD/text size relative to a 480-line screen; 0 = stock
+    float fov;     // field of view multiplier, 1.0 = stock
     bool skipCutscenes; // cutscenes can be skipped on first viewing too
     bool removeLetterboxing; // no black bars during cutscenes and on the pause screen
     bool skipIntro; // no publisher/developer logo movies at startup
