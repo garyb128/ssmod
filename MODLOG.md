@@ -1,0 +1,91 @@
+# Second Sight mod log
+
+Steam app 11550, `secondsight.exe` SHA-256 `b6402f7b…b637ba` (PE timestamp 2004-10-31, x86, base 0x400000, no ASLR).
+All addresses are for this build. Tags: [V] verified in game, [S] static analysis only.
+
+## Route
+- `.text` is SteamStub-encrypted on disk (`.bind` section). Analysis image = memory read from the running game
+  (`scratchpad/ss_mem.bin`, flat, file offset = VA - 0x400000). Exe on disk is never modified.
+- Game loads `d3d9.dll` by full System32 path (0x64ab30), so a d3d9 proxy is impossible. `DINPUT8.dll` is a normal
+  import: **dinput8.dll proxy** in the game folder.
+- DllMain runs before the stub decrypts code. IAT hook on `KERNEL32!GetVersionExA` fires from CRT startup after
+  decryption and before game init; signature check on 0x416120 gates patching. [V]
+- Build: `build.bat [deploy]` (MSVC BuildTools 2022 x86, CMake+Ninja, SDL3 3.4.2 static from a local source tree).
+- Test: `scratchpad/run.py <secs>` launches via `steam://rungameid/11550` and kills its own PID;
+  `um win shot --exe secondsight.exe out.png` captures the window (windowed only; exclusive fullscreen captures black);
+  `um win drive --proc secondsight "focus" "key 0x20"` presses SPACE at the title.
+- Backup: original cfg at `scratchpad/secondsight.cfg.orig` (only change: scr_fullscreen T->F, which the exe ignores).
+
+## Config (exe side)
+- cfg loader 0x416120: `scr_width`->0x8724f4, `scr_height`->0x8724f8, `scr_hz`->0x8724fc (chosen values).
+  WinMain 0x419d90 reads the same names into the live device values 0x872500 / 0x872504 / 0x872508.
+  Getter 0x4051b0 cdecl(name, default)->char*. Calls for scr_*: 0x41615e, 0x416178, 0x416192, 0x419eb9, 0x419ed3, 0x419eed. [V]
+- `scr_fullscreen`, `MOUSE_X`, `MOUSE_Y`, `JOY_RELOAD`, `JOY_GUN_9`, `mouse_sens` in the shipped cfg are unknown to the exe.
+
+## Render / UI
+- DXUT (2004). 0x41a0a0 calls DXUTFindValidDeviceSettings(out, in, match) 0x645a30, cdecl. Settings: +0x0C behavior
+  flags (0x80), +0x10 W, +0x14 H, +0x30 Windowed, +0x40 Hz, +0x44 interval. Match options: +0x34 refresh, +0x38 interval
+  (0 ignore / 1 preserve / 2 closest). Windowed and vsync overrides work. [V]
+- Device ptr 0x8dd0f4. Options-menu mode whitelist 0x4171b0. ChangeRes 0x417070(w,h,hz).
+- Aspect: callers compute (H*[0x7ccc70]=1/3)/(W*[0x7ccc48]=1/4), SetCamProj 0x4433a0(near, far, aspect, fovDeg) multiplies
+  by vpW/vpH, BuildProj 0x616e00; FOV is vertical. 21 `fmul [0x7ccc70]` sites (list in display.cpp) repointed to a
+  float 0.25*W/H gives hor+. [V at title and profile menu, 16:9 and 16:10]
+- Leftovers [S]: menu camera aspect imm 0x583930 (4/3), 0x4a16ae/0x4a16df, overlay 0x4f01cb, 4/3 users 0x47f43f
+  0x4f4623 0x52a576 0x555577.
+- 2D: pixel-space XYZRHW via immediate mode Begin 0x40dcf0 / End 0x40e100 (vertex ptr 0x8daf00, count 0x8daf14,
+  FVF flags 0x8dafa0, deferred list flag 0x8daf6c). Layout is ad hoc: x*W/512 helpers (0x615db0, 0x615e70, 0x615ea0,
+  0x616170), W/640 and H/480 in 0x63ea50, raw pixel offsets. HUD insets 0xa05b60 / 0xa05b68 (left/right), 0xa05b64 / 0xa05b6c.
+  Text 0x612c10, sprite 0x411270 (int16 12.4 UVs), rect 0x412d30, scissor 0x40d3a0, viewport 0x40f9a0, FMV quad 0x62fc91.
+- ">1080p scanlines" hypothesis [S]: 12.4 UVs in signed 16 bits overflow at >= 2048 px (movsx at 0x4112cf, 0x4112ff,
+  0x4113b4, 0x411449; framebuffer distortion effect 0x4d4af3-0x4d4f62). Screen-size render targets are pow2-rounded (0x4140a0).
+- Reference: ThirteenAG's fix is at `source/SecondSight.FusionFix/` in WidescreenFixesPack (pillarboxes the HUD via the insets).
+
+## Input [S]
+- DirectInput init 0x416c80; keyboard dev 0x8dd0fc (NONEXCLUSIVE|FOREGROUND), mouse dev 0x8dd100 (EXCLUSIVE|FOREGROUND). No joystick code.
+- Poll 0x53fba0 cdecl(): `u8 key[256]` 0x95aec0 (prev 0x95abc0), DIMOUSESTATE 0x95b648 (lX, lY +4, lZ +8, buttons +0xc).
+- Name table 0x891528, 12-byte `{name, value, textId}`; buttons at 0x891b28, axes at 0x891cc0 (X1=1, Y1=2, X2=3, Y2=4).
+- Button masks: LEFT1 1, RIGHT1 2, UP1 4, DOWN1 8, LEFT2 0x10, RIGHT2 0x20, UP2 0x40, DOWN2 0x80, BACK 0x100,
+  START 0x200, L/L2 0x400, R/R2 0x800, PRESS1 0x1000, PRESS2 0x2000, R1 0x4000, L1 0x8000, SCREENSHOT 0x10000,
+  ESCAPE 0x20000, ENTER 0x40000, CURSOR_UP/DOWN/LEFT/RIGHT 0x80000/0x100000/0x200000/0x400000, GUN_n 0x800000<<n.
+- Pads: `Pad pads[5]` 0x959910 stride 0x3c; playerPad[4] 0x959900. Pad: +00 float deadzone 0.25, +04 connected,
+  +08 prev, +0c cur, +10 pressed, +14 released, +18 float axis[7] (X1 +1c, Y1 +20, X2 +24, Y2 +28), +34 int rumble 0..127, +38 suppress.
+- Builder 0x540830 cdecl(Pad*, idx); idx != 0 clears. Call site 0x53f8b2. Poll call site 0x53f8f2. Per frame: 0x43c35e -> 0x580450 -> 0x53f8f0.
+- Accessors: held 0x53ef00, pressed 0x53ef40, released 0x53ef70, axis 0x53f100 (per-axis deadzone rescale except ids 3, 4), consume 0x53efa0.
+- Signs: Y1+ forward, X1+ right, X2+ look right, Y2+ look up.
+- Mouse: X2 = lX / ((opt-8)*0.5+8) * mouse_sense_factor (opt [0x87c5d0]=8; getters 0x53fd20 / 0x53fd60). X2/Y2 are
+  per-frame deltas, not rates. Direct getter callers bypass the pad (0x4a09c4, 0x4b512a, 0x5c64a1, 0x5d118d), so the
+  right stick is injected as mouse counts after the poll.
+- Menus: nav = CURSOR bits or |X1|,|Y1| > 0.5 (d-pad bits not tested); accept mask 0x40280; back = ESCAPE 0x20000.
+- Rumble: setter 0x53f270(player, int), needs [0xa2bd34]==5 and option [0x87c5cc] != 0; value at pad+0x34, reset after the poll (0x43c378). No output path.
+- Prompts: 0x53fde0(mask)->char* from table 0x95acc0; 0x53fea0(axis); 0x53f4c0(action).
+
+## Timing
+- WinMain loop 0x41a230 -> DXUT render 0x646550 -> render callback 0x417720 (state 0x8dd2f8) -> 0x43e080 -> 0x43e020
+  -> 0x43c310 (logic+draw) -> timeTickEnd 0x61c4f0 -> timeTickStart 0x61c1d0 (called at 0x43e06a) -> TimerUpdate 0x4243e0.
+- Stock timer: RDTSC / registry MHz computed in 24-bit x87, so seconds-since-boot is rounded to float; the quantum grows
+  with uptime (about 1 ms under 4.5 h, 15.6 ms at 73 h). Timer struct: +0 freq, +8 start, +0x10 now, +0x18 delta (doubles).
+  Instances 0xa0cb80 (game), 0xa0cd40 (loading), stack local in the movie player 0x62f4e0. Init 0x4242e0(Timer*).
+- timeTickStart: acc (float 0x9ebdcc) += delta*60; total = ftol(acc) -> 0x9ebdd0; diff clamped to <= 5 (7 in cutscene) and >= 1 (0x61c308).
+  Globals: int game ticks 0x8bb378 (359 refs), float 0x8bb380 (720 refs), int real ticks 0x8bb374, float 0x8bb37c,
+  pause 0x9ebddc (-1 = single step), fast-forward 0x90a31c, cutscene ptr 0xa0a704. Cutscene float tick = clamp(delta*60, 0.7, 7).
+- Limiter: minDelta 1/61 s imm at 0x61c26e. Stock vsync: fullscreen DEFAULT interval (0x644bef).
+- Mod: QPC timer, limiter imm from ini, >=1 clamp removed (0x61c30a jne->jmp), float ticks = delta*60 each frame. [V: 240 fps, 60.0 ticks/s]
+- High-fps hazards [S, not fixed]: 111 sites gate on int tick == 0, 31 of them use the float tick in the body and would
+  run slow (0x445877 0x4859c2 0x4d8840 0x4dafd0 0x4db620 0x4dfcee 0x4faf79 0x4fdd0c 0x504900 0x5084c4 0x51e060 0x51ebeb
+  0x51fe30 0x523bc0 0x523d15 0x524c79 0x52f321 0x54efa0 0x567820 0x56dbd0 0x59d3f0 0x5b1ff8 0x5b9000 0x5bc504
+  0x5bec6b 0x5c0d6e 0x5e7870 0x5f4690 0x608938 0x60c6ab 0x61ece1). Candidate fix per site: retarget the gate operand
+  0x8bb378 -> 0x8bb380 (float 0.0 is all-zero bits) where the loaded value is not reused as an int.
+  `rand % (N / tick)` at 0x4fc0f0, 0x4fcf58, 0x518cee may divide by zero on 0-tick frames; 15 fdiv by float tick; 13 sites special-case tick == 1.
+
+## Status (2026-12-19)
+- [V] loader, resolution override (2560x1600@240 fullscreen, 1280x720 windowed), vsync, hor+ at title/menu,
+  precise timer, 240 fps at exactly 60.0 ticks/s (ini `[Debug] Stats=1` logs this).
+- [S] gamepad injection built and SDL initialises in game; no pad was connected, so buttons, sticks and rumble are untested.
+- Not done: UI un-stretch/scale, the 31 gate fixes, the >= 2048 px artifact, any in-level testing.
+
+## Gotchas
+1. Ghidra (REA) needs the PE EXECUTABLE flag and found few functions; capstone on the flat image is the reliable tool.
+2. CMake target must not be named `dinput8`, and its import lib must not be `dinput8.lib` (SDL links the system one).
+3. `WIN32_LEAN_AND_MEAN` drops `IUnknown`; the proxy signature uses `void*`.
+4. `python -I` hides user-site capstone; a script named `dis.py` shadows the stdlib module capstone imports.
+5. Python `open(p, 'w')` on Windows defaults to cp1252: pass `encoding='utf-8'` or a failed write truncates the file.
