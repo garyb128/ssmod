@@ -69,7 +69,10 @@ static void SkipIntro() {
 // The game has its own cutscene skip (fade out, fast-forward the script, fade in), polled in
 // the skip state machine at 0x61ec70, but only for cutscenes the profile has already seen.
 static void SkipCutscenes() {
-    // "seen before?" call -> mov eax, 1
+    // Cinematics: "may skip" gate 0x50bf70, drop its two seen-bit tests (indices 0-31, 32-63).
+    PatchBytes(0x50bfc1, {0x74, 0x47}, {0x90, 0x90});
+    PatchBytes(0x50bff9, {0x74, 0x0f}, {0x90, 0x90});
+    // Script cutscenes: "seen before?" call -> mov eax, 1
     PatchBytes(0x61ed2e, {0xe8, 0x9d, 0x29, 0x00, 0x00}, {0xb8, 0x01, 0x00, 0x00, 0x00});
     // Skip buttons: the stock mask is the action button plus both mouse buttons (0xc00);
     // add Space (0x80) and Tab (0x200).

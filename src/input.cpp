@@ -37,22 +37,34 @@ static void TickEdges(GamePad *pad) {
     seen = 0;
 }
 
-// Cutscene skip. The game's own skip (state machine 0x61ec70 on [0xa0aaf0]: 1 = cutscene
-// running, 2 = fading out, 3 = fast-forwarding the script, 4 = fading in) only reacts to its
-// action/mouse buttons and only under conditions that do not always hold, so start the
-// fade-out directly when a skip key goes down.
+// Cutscene skip. Two systems:
+//  - Cinematics (level-opening scenes, "View Cutscenes"): a level load with flag 0x20000000
+//    in [0xa2beb8] and a cutscene index in [0xa2beec] (0x2d = the front-end loop). A 5 s
+//    title card counts down in float [0x9674b4], then the player object at 0xa24860 runs
+//    ([0x9674b0] points to it); writing 2 to its end state (+0x20) is what the game's own
+//    skip does, and the normal fade/transition follows.
+//  - Script cutscenes inside a level: [0xa0a704] = owning script, skip state machine on
+//    [0xa0aaf0] (1 running, 2 fading out, 3 fast-forwarding, 4 fading in).
+// The game only allows either skip for scenes the profile has already seen (patched in
+// SkipCutscenes, display.cpp); the writes here also cover the mouse buttons and the title card.
 static void CutsceneSkip(const GamePad *pad) {
-    int vm = Mem<int>(0xa0a704), state = Mem<int>(0xa0aaf0), flags = Mem<int>(0xa0a708);
-    static int lastVm = -1, lastState = -1, lastFlags = -1;
-    if (vm != lastVm || state != lastState || flags != lastFlags)
-        Log("cutscene: script %d state %d flags %X player %d mode %d/%08X", lastVm = vm, lastState = state, lastFlags = flags,
-            Mem<int>(0xa1d63c) != 0, Mem<int>(0xa246dc), Mem<unsigned>(0xa2beb8));
-    const uint32_t kSkipKeys = 0x80 | 0x200 | 0x400 | 0x800; // Space, Tab, mouse buttons
-    if (!vm || !(pad->pressed & kSkipKeys)) return;
-    Log("cutscene: skip key %X in state %d flags %X", pad->pressed, state, flags);
-    if (state == 1 && !(flags & 1)) Mem<int>(0xa0aaf0) = 2;
-}
+    int cine = (Mem<unsigned>(0xa2beb8) & 0x20000000) && Mem<int>(0xa2beec) != 0x2d;
+    int vm = Mem<int>(0xa0a704), state = Mem<int>(0xa0aaf0);
+    static int lastCine = -1, lastVm = -1;
+    if (cine != lastCine || vm != lastVm)
+        Log("cutscene: cinematic %d (index %d) script %d", lastCine = cine, Mem<int>(0xa2beec), lastVm = vm);
 
+    const uint32_t kSkipKeys = 0x80 | 0x200 | 0x400 | 0x800; // Space, Tab, mouse buttons
+    if (!(pad->pressed & kSkipKeys)) return;
+    if (cine) {
+        Log("cutscene: skip key, card %.2f playing %d end %d", Mem<float>(0x9674b4), Mem<int>(0x9674b0) != 0, Mem<int>(0xa24880));
+        if (Mem<float>(0x9674b4) > 0.02f) Mem<float>(0x9674b4) = 0.02f; // stays positive: the crossing starts playback
+        else if (Mem<int>(0x9674b0) && Mem<int>(0xa24880) == 0) Mem<int>(0xa24880) = 2;
+    } else if (vm) {
+        Log("cutscene: skip key, script state %d flags %X", state, Mem<int>(0xa0a708));
+        if (state == 1 && !(Mem<int>(0xa0a708) & 1)) Mem<int>(0xa0aaf0) = 2;
+    }
+}
 
 static void __cdecl hBuildPad(GamePad *pad, int idx) {
     ((void(__cdecl *)(GamePad *, int))0x540830)(pad, idx);
