@@ -79,6 +79,16 @@ static void FractionalTicks() {
     if (Mem<int>(0x9ebddc) == 0) Mem<float>(0x8bb380) = f; // game ticks stay 0 while paused
 }
 
+// F9: switch a 60 fps cap on and off while playing, to compare behaviour at 60 and at the
+// configured rate.
+void TimingToggle60() {
+    static bool on;
+    if (!Check(0x61c26a, {0xc7, 0x44, 0x24, 0x00})) return;
+    on = !on;
+    Set(0x61c26e, on ? 1.0f / 60 : g_cfg.fpsLimit > 0 ? 1.0f / g_cfg.fpsLimit : 0.0f);
+    Log("F9: frame cap %s", on ? "60 fps" : "as configured");
+}
+
 void TimingInit() {
     QueryPerformanceFrequency(&g_qpcFreq);
     QueryPerformanceCounter(&g_qpcOrigin);

@@ -42,5 +42,6 @@ template <class T> T &Mem(uintptr_t addr) { return *(T *)addr; }
 void DisplayInit();
 void DisplayFrame();
 void TimingInit();
+void TimingToggle60();
 void InputInit();
 void UiInit();

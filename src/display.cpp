@@ -79,7 +79,34 @@ static void SkipCutscenes() {
     PatchBytes(0x61ed11, {0x81, 0xca, 0x00, 0x0c, 0x00, 0x00}, {0x81, 0xca, 0x80, 0x0e, 0x00, 0x00});
 }
 
+// The 2D quad writers take texture coordinates as 32-bit 12.4 fixed-point screen pixels but
+// read only the low 16 bits (movsx r32, word [..]), so anything at x or y >= 2048 px wraps
+// negative. Full-screen effects that sample the framebuffer copy (motion blur, soft focus,
+// warps) then smear in bands at 2560 wide and above. Read the whole dword instead:
+// "0F BF modrm.." (movsx) -> "8B modrm.. 90" (mov; nop).
+static void WideUvFix() {
+    static const struct { uintptr_t addr; int len; } kSites[] = {
+        {0x412924, 5}, {0x412929, 5}, {0x412a02, 5}, {0x412acb, 5},                     // 0x412890
+        {0x4112cf, 5}, {0x4112ff, 5}, {0x4113b4, 5}, {0x411449, 5},                     // 0x411270
+        {0x411ce2, 5}, {0x411ce7, 5}, {0x411dbc, 5}, {0x411dc6, 5},                     // 0x411c50
+        {0x411e96, 5}, {0x411ea0, 5}, {0x411f70, 5}, {0x411f75, 5},
+        {0x40d58a, 5}, {0x40d5a4, 5}, {0x40d656, 5}, {0x40d710, 5},                     // 0x40d520
+        {0x4d4b7a, 3}, {0x4d4e22, 3}, {0x4d4ea5, 8}, {0x4d4ec2, 8},                     // warp grid
+        {0x410b59, 3}, {0x410c41, 3}, {0x410d29, 3}, {0x410e15, 3}, {0x410f32, 3},      // 0x410a70
+        {0x410b66, 3}, {0x410c4e, 3}, {0x410d36, 3}, {0x410e21, 3}, {0x410f3e, 3},
+    };
+    for (auto &s : kSites) {
+        if (!Check(s.addr, {0x0f, 0xbf})) continue;
+        uint8_t b[8];
+        b[0] = 0x8b;
+        memcpy(b + 1, (void *)(s.addr + 2), s.len - 2);
+        b[s.len - 1] = 0x90;
+        Patch(s.addr, b, s.len);
+    }
+}
+
 void DisplayInit() {
+    WideUvFix();
     if (g_cfg.skipCutscenes) SkipCutscenes();
     if (g_cfg.skipIntro) SkipIntro();
     SetProcessDPIAware(); // real pixels for the desktop mode, window size and mouse
