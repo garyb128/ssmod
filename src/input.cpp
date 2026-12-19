@@ -21,6 +21,15 @@ static void __cdecl hPoll() {
     bool d8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
     UiDumpFrame(d8 && !f8);
     f8 = d8;
+    // F10: switch the gameplay frame-feedback blur (0x4d3060 via 0x4d40d0) off and on.
+    static bool f10, blurOff;
+    bool d10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+    if (d10 && !f10 && Check(0x4d40fc, {(uint8_t)(blurOff ? 0xeb : 0x7e), 0x17})) {
+        blurOff = !blurOff;
+        Set<uint8_t>(0x4d40fc, blurOff ? 0xeb : 0x7e);
+        Log("F10: feedback blur %s, view blur strength %d", blurOff ? "off" : "on", Mem<int>(0x9403c8 + 0x10));
+    }
+    f10 = d10;
     static bool f9;
     bool down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
     if (down && !f9) TimingToggle60();
