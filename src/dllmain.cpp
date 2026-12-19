@@ -93,6 +93,11 @@ static void LoadConfig() {
     g_cfg.widescreen = I("Display", "Widescreen", 1) != 0;
     g_cfg.fpsLimit = I("Framerate", "Limit", 0);
     g_cfg.highFps = I("Framerate", "HighFps", 1) != 0;
+    g_cfg.uiAspect = I("Display", "UIAspectFix", 1) != 0;
+    g_cfg.uiScale = F("Display", "UIScale", "1.0");
+    g_cfg.uiStats = I("Debug", "UIStats", 0) != 0;
+    g_cfg.fakeButtons = (unsigned)I("Debug", "FakeButtons", 0);
+    g_cfg.padLog = I("Debug", "PadLog", 0) != 0;
     g_cfg.stats = I("Debug", "Stats", 0) != 0;
     g_cfg.pad = I("Gamepad", "Enabled", 1) != 0;
     g_cfg.invertY = I("Gamepad", "InvertY", 0) != 0;
@@ -115,6 +120,7 @@ static void TryPatch() {
     DisplayInit();
     TimingInit();
     InputInit();
+    UiInit();
 }
 
 static BOOL(WINAPI *oGetVersionExA)(LPOSVERSIONINFOA);

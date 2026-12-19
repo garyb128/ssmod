@@ -12,7 +12,12 @@ struct Config {
     bool windowed, vsync, widescreen;
     int fpsLimit;  // 0 = unlimited
     bool highFps;  // fractional ticks above 60 fps; off = stock 60 fps cap
+    bool uiAspect; // keep 2D at 4:3 proportions in widescreen
+    float uiScale;
     bool stats;    // log fps and tick rate
+    unsigned fakeButtons; // debug: pulse these pad bits every 4 s
+    bool padLog;   // log gamepad state changes
+    bool uiStats;  // log 2D batch statistics per call site
     bool pad, invertY, rumble;
     float deadzone, lookX, lookY; // look speeds in mouse counts per second at full deflection
 };
@@ -41,3 +46,4 @@ void DisplayInit();
 void DisplayFrame();
 void TimingInit();
 void InputInit();
+void UiInit();

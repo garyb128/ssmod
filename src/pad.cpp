@@ -15,7 +15,13 @@ static void OpenFirst() {
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
     for (int i = 0; ids && i < n && !g_pad; i++) g_pad = SDL_OpenGamepad(ids[i]);
     SDL_free(ids);
-    if (g_pad) Log("gamepad: %s", SDL_GetGamepadName(g_pad));
+    if (!g_pad) return;
+    char *map = SDL_GetGamepadMapping(g_pad);
+    Log("gamepad: %s (type %s, %04x:%04x, steam handle %llu)", SDL_GetGamepadName(g_pad),
+        SDL_GetGamepadStringForType(SDL_GetGamepadType(g_pad)), SDL_GetGamepadVendor(g_pad), SDL_GetGamepadProduct(g_pad),
+        (unsigned long long)SDL_GetGamepadSteamHandle(g_pad));
+    Log("gamepad mapping: %s", map ? map : "(none)");
+    SDL_free(map);
 }
 
 // Radial deadzone, rescaled so output starts at 0 just outside it.
