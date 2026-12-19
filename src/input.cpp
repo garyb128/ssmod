@@ -24,13 +24,14 @@ enum : uint32_t {
     JOY_LEFT2 = 0x10, JOY_RIGHT2 = 0x20, JOY_UP2 = 0x40, JOY_DOWN2 = 0x80,   // face buttons
     JOY_BACK = 0x100, JOY_START = 0x200, JOY_L2 = 0x400, JOY_R2 = 0x800,
     JOY_PRESS1 = 0x1000, JOY_PRESS2 = 0x2000, JOY_R1 = 0x4000, JOY_L1 = 0x8000,
-    JOY_MENU_BACK = 0x20000, JOY_MENU_ACCEPT = 0x40000, // Esc / Enter in menus
     JOY_CURSOR_UP = 0x80000, JOY_CURSOR_DOWN = 0x100000, JOY_CURSOR_LEFT = 0x200000, JOY_CURSOR_RIGHT = 0x400000,
 };
 
 static const struct { int sdl; uint32_t mask; } kButtons[] = {
-    {SDL_GAMEPAD_BUTTON_SOUTH, JOY_DOWN2 | JOY_MENU_ACCEPT},
-    {SDL_GAMEPAD_BUTTON_EAST, JOY_RIGHT2 | JOY_MENU_BACK},
+    // Menus accept on DOWN2 alone (as Space does). Do not add the Enter bit 0x40000: the menu
+    // treats it as a mouse click and then selects nothing.
+    {SDL_GAMEPAD_BUTTON_SOUTH, JOY_DOWN2},
+    {SDL_GAMEPAD_BUTTON_EAST, JOY_RIGHT2},
     {SDL_GAMEPAD_BUTTON_WEST, JOY_LEFT2},
     {SDL_GAMEPAD_BUTTON_NORTH, JOY_UP2},
     {SDL_GAMEPAD_BUTTON_BACK, JOY_BACK},
