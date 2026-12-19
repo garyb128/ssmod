@@ -45,3 +45,4 @@ void TimingInit();
 void TimingToggle60();
 void InputInit();
 void UiInit();
+void UiDumpFrame(bool start);

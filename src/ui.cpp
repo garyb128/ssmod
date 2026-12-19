@@ -45,9 +45,41 @@ static void DumpSites() {
     }
 }
 
+static float g_hud; // scale while inside a virtualised pass, else 0
+
+// F8: log every 2D batch of one frame (who drew it, how many vertices, bounds, first vertices
+// raw) to find which screen effect misbehaves.
+static int g_dump; // 1 = armed, logging this frame
+void UiDumpFrame(bool start) {
+    if (start) Log("---- F8 frame dump, screen %dx%d, target %d ----", Mem<int>(0x872500), Mem<int>(0x872504), Mem<int>(0x8da560));
+    else if (g_dump) Log("---- end of frame dump ----");
+    g_dump = start;
+}
+static void DumpBatch(uintptr_t ret, unsigned fvf, int count, int stride) {
+    float x0 = FLT_MAX, x1 = -FLT_MAX, y0 = FLT_MAX, y1 = -FLT_MAX;
+    for (int i = 0; i < count; i++) {
+        auto *v = (Vtx *)(g_verts + i * stride);
+        if (v->x < x0) x0 = v->x;
+        if (v->x > x1) x1 = v->x;
+        if (v->y < y0) y0 = v->y;
+        if (v->y > y1) y1 = v->y;
+    }
+    Log("batch %08X fvf %X n %d tex %d x %.1f..%.1f y %.1f..%.1f hud %.2f", (unsigned)ret, fvf, count, Mem<int>(0x8da4d0), x0, x1, y0, y1, g_hud);
+    for (int i = 0; i < count && i < 4; i++) {
+        auto *f = (float *)(g_verts + i * stride);
+        auto *u = (unsigned *)f;
+        if (stride >= 28) Log("   v%d %.1f %.1f z %.3f | %08X | %.5f %.5f", i, f[0], f[1], f[2], u[4], f[5], f[6]);
+        else Log("   v%d %.1f %.1f z %.3f | %08X", i, f[0], f[1], f[2], stride >= 20 ? u[4] : 0);
+    }
+}
+
 static void __cdecl OnEnd(uintptr_t ret) {
     unsigned fvf = Mem<unsigned>(0x8dafa0);
     int count = Mem<int>(0x8daf14);
+    if (g_dump && g_verts && count > 0) {
+        if ((fvf & 0xE) == 4) DumpBatch(ret, fvf, count, ((int(__stdcall *)(unsigned))0x67c721)(fvf));
+        else Log("batch %08X fvf %X n %d (not 2D)", (unsigned)ret, fvf, count);
+    }
     if (!g_cfg.uiStats) return;
     if ((fvf & 0xE) != 4 /* D3DFVF_XYZRHW */ || Mem<int>(0x8daf6c) /* deferred list */ || !g_verts || count <= 0) return;
     int stride = ((int(__stdcall *)(unsigned))0x67c721)(fvf); // D3DXGetFVFVertexSize
@@ -68,7 +100,7 @@ static void __cdecl OnEnd(uintptr_t ret) {
 }
 
 // ---- virtual screen ----
-static float g_hud;   // scale while inside a virtualised pass, else 0
+
 static int g_depth;
 static uintptr_t g_rets[16];
 static int g_saved[12], *g_view;
