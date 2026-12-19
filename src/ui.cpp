@@ -202,6 +202,32 @@ REAL(hBlurB, 0x4d3060)
 VIRTUAL(hHud, oHud)             // 0x638200 HUD root
 VIRTUAL(hHudExtra, oHudExtra)   // 0x61e860 corner indicator
 VIRTUAL(hSubtitles, oSubtitles) // 0x542d80 subtitles and letterbox text
+// In-level pause menu. Its update (0x57c7e0) hands the menu system a pixel rectangle taken
+// from the real view, then the menu update lays out, moves the cursor and hit-tests in that
+// rectangle, and the draw uses the cached layout. Give it the virtual rectangle and run
+// update, draw and cursor in the virtual screen so all three agree.
+VIRTUAL(hMenuUpdate, oMenuUpdate) // 0x4ba2f0
+VIRTUAL(hMenuDraw, oMenuDraw)     // 0x4b7e10
+VIRTUAL(hMenuCursor, oMenuCursor) // 0x57cc50
+static void __cdecl DivRect(float *r) {
+    float s = Scale();
+    if (s > 1.01f)
+        for (int i = 0; i < 4; i++) r[i] /= s;
+}
+#define RECT_ARGS(name, target)                                 \
+    static __declspec(naked) void name() {                      \
+        __asm { pushad }                                        \
+        __asm { lea eax, [esp + 36] }                           \
+        __asm { push eax }                                      \
+        __asm { call DivRect }                                  \
+        __asm { add esp, 4 }                                    \
+        __asm { popad }                                         \
+        __asm { mov eax, target }                               \
+        __asm { jmp eax }                                       \
+    }
+RECT_ARGS(hMenuRectA, 0x4b2200)
+RECT_ARGS(hMenuRectB, 0x4b6440)
+
 VIRTUAL(hHints, oHints)         // 0x63a480 hint box layout (target Y from the view bottom)
 VIRTUAL(hMessage, oMessage)     // 0x639b50 creates a hint box (stores its centre)
 VIRTUAL(hMessage2, oMessage2)   // 0x639db0 likewise
@@ -274,6 +300,16 @@ void UiInit() {
     RetargetCall(0x545011, 0x638200, hHud);
     RetargetCall(0x545016, 0x61e860, hHudExtra);
     RetargetCall(0x546163, 0x542d80, hSubtitles);
+    oMenuUpdate = (void *)0x4ba2f0, oMenuDraw = (void *)0x4b7e10, oMenuCursor = (void *)0x57cc50;
+    if (Check(0x57c934, {0xe8, 0xc7, 0x58, 0xf3, 0xff}) && Check(0x57c958, {0xe8, 0xe3, 0x9a, 0xf3, 0xff}) &&
+        Check(0x57ca10, {0xe8, 0xdb, 0xd8, 0xf3, 0xff}) && Check(0x57ce2a, {0xe8, 0xe1, 0xaf, 0xf3, 0xff}) &&
+        Check(0x57ce39, {0xe9, 0x12, 0xfe, 0xff, 0xff})) { // all or nothing
+        RetargetCall(0x57c934, 0x4b2200, hMenuRectA);
+        RetargetCall(0x57c958, 0x4b6440, hMenuRectB);
+        RetargetCall(0x57ca10, 0x4ba2f0, hMenuUpdate);
+        RetargetCall(0x57ce2a, 0x4b7e10, hMenuDraw);
+        JumpTo(0x57ce39, {0xe9, 0x12, 0xfe, 0xff, 0xff}, hMenuCursor);
+    }
     oHints = (void *)0x63a480;
     JumpTo(0x630340, {0xe9, 0x3b, 0xa1, 0x00, 0x00}, hHints);
     RetargetCall(0x542dde, 0x4d2df0, hBlurA);
