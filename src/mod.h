@@ -10,12 +10,9 @@
 struct Config {
     int width, height, refresh; // 0 = use the desktop mode
     bool windowed, vsync, widescreen;
-    int fpsLimit;  // 0 = unlimited
-    bool highFps;  // fractional ticks above 60 fps; off = stock 60 fps cap
     float uiScale; // in-level HUD/text size relative to a 480-line screen; 0 = stock
     bool skipCutscenes; // cutscenes can be skipped on first viewing too
     bool skipIntro; // no publisher/developer logo movies at startup
-    bool stats;    // log fps and tick rate
     bool uiStats;  // log 2D batch statistics per call site
 };
 extern Config g_cfg;
@@ -41,8 +38,6 @@ template <class T> T &Mem(uintptr_t addr) { return *(T *)addr; }
 // ---- modules -----------------------------------------------------------------
 void DisplayInit();
 void DisplayFrame();
-void TimingInit();
-void TimingToggle60();
 void InputInit();
 void UiInit();
 void UiDumpFrame(bool start);

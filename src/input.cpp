@@ -21,37 +21,6 @@ static void __cdecl hPoll() {
     bool d8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
     UiDumpFrame(d8 && !f8);
     f8 = d8;
-    // F10: switch the gameplay frame-feedback blur (0x4d3060 via 0x4d40d0) off and on.
-    static bool f10, blurOff;
-    bool d10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
-    if (d10 && !f10 && Check(0x4d40fc, {(uint8_t)(blurOff ? 0xeb : 0x7e), 0x17})) {
-        blurOff = !blurOff;
-        Set<uint8_t>(0x4d40fc, blurOff ? 0xeb : 0x7e);
-        Log("F10: feedback blur %s, view blur strength %d", blurOff ? "off" : "on", Mem<int>(0x9403c8 + 0x10));
-    }
-    f10 = d10;
-    static bool f9;
-    bool down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-    if (down && !f9) TimingToggle60();
-    f9 = down;
-}
-
-// Above 60 fps most frames carry zero ticks and tick-gated game logic skips them, so a
-// "pressed" edge that lasts one rendered frame is usually missed. Report edges only on frames
-// that carry a tick, measured against the state at the previous such frame; buttons tapped
-// entirely between two tick frames are latched so they still register.
-static void TickEdges(GamePad *pad) {
-    static uint32_t prev, seen;
-    seen |= pad->cur;
-    if (Mem<int>(0x8bb374) == 0) { // no tick this frame
-        pad->pressed = pad->released = 0;
-        return;
-    }
-    pad->pressed = seen & ~prev;
-    pad->released = prev & ~pad->cur;
-    pad->prev = prev;
-    prev = pad->cur;
-    seen = 0;
 }
 
 // Cutscene skip. Two systems:
@@ -86,7 +55,6 @@ static void CutsceneSkip(const GamePad *pad) {
 static void __cdecl hBuildPad(GamePad *pad, int idx) {
     ((void(__cdecl *)(GamePad *, int))0x540830)(pad, idx);
     if (idx != 0) return;
-    if (g_cfg.highFps && !Mem<int>(0x95ba5c) /* not capturing a key to rebind */) TickEdges(pad);
     if (g_cfg.skipCutscenes) CutsceneSkip(pad);
 }
 
