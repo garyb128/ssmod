@@ -15,7 +15,8 @@ endforeach()
 add_subdirectory(${SDL3_SRC} sdl3 EXCLUDE_FROM_ALL)
 
 # Target is not called "dinput8": SDL links the system dinput8 import library by that name.
-add_library(ssmod SHARED src/dllmain.cpp src/dinput8.def)
-set_target_properties(ssmod PROPERTIES OUTPUT_NAME dinput8)
+add_library(ssmod SHARED src/dllmain.cpp src/display.cpp src/timing.cpp src/input.cpp src/pad.cpp src/dinput8.def)
+target_link_libraries(ssmod PRIVATE winmm)
+set_target_properties(ssmod PROPERTIES OUTPUT_NAME dinput8 ARCHIVE_OUTPUT_NAME ssmod_implib)
 target_link_libraries(ssmod PRIVATE SDL3::SDL3-static)
 target_compile_options(ssmod PRIVATE /W3 /O2 /GS-)

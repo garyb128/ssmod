@@ -1,0 +1,102 @@
+// Frame timing: precise timer, configurable frame limit, fractional ticks above 60 fps.
+//
+// The engine counts time in 1/60 s ticks. timeTickStart (0x61c1d0) runs once per frame, waits in
+// TimerUpdate until the limiter interval has passed, then publishes how many ticks elapsed as an
+// int and a float. Stock, it waits at least 1/61 s and reports at least one tick per frame.
+#include "mod.h"
+#include <mmsystem.h>
+
+struct Timer {
+    double freq, start, now, delta;
+    // further fields are only used by the original implementation
+};
+
+static LARGE_INTEGER g_qpcFreq, g_qpcOrigin;
+
+// Seconds since the mod loaded. Integer subtraction first: the game's own timer divided the
+// raw counter (seconds since boot) in single-precision x87 and lost resolution with uptime.
+static double Clock() {
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return (double)(c.QuadPart - g_qpcOrigin.QuadPart) / (double)g_qpcFreq.QuadPart;
+}
+
+static void(__cdecl *oTimerInit)(Timer *);
+static void __cdecl hTimerInit(Timer *t) {
+    oTimerInit(t);
+    t->start = Clock();
+}
+
+// Replaces 0x4243e0: wait until minDelta seconds have passed since the previous update.
+static void __cdecl hTimerUpdate(Timer *t, float minDelta) {
+    double prev = t->now, now;
+    for (;;) {
+        now = Clock() - t->start;
+        double remaining = minDelta - (now - prev);
+        if (remaining <= 0) break;
+        if (remaining > 0.002) Sleep(1);
+        else YieldProcessor();
+    }
+    t->now = now;
+    t->delta = now - prev;
+}
+
+static void FractionalTicks();
+
+// [Debug] Stats=1: every 5 s log frames, int ticks and float ticks per second (both should be 60).
+static void Stats() {
+    static double t0 = Clock();
+    static int frames, ticks;
+    static float fticks;
+    frames++;
+    ticks += Mem<int>(0x8bb374);
+    fticks += Mem<float>(0x8bb37c);
+    double t = Clock();
+    if (t - t0 < 5) return;
+    Log("stats: %.1f fps, %.1f ticks/s, %.1f float ticks/s", frames / (t - t0), ticks / (t - t0), fticks / (t - t0));
+    t0 = t;
+    frames = ticks = 0;
+    fticks = 0;
+}
+
+// Wraps the per-frame call to timeTickStart. In high-fps mode it publishes the true fractional
+// tick count as the float ticks; the int ticks keep coming from the engine's accumulator and
+// so dither 0/1.
+static void __cdecl hTickStart() {
+    bool singleStep = Mem<int>(0x9ebddc) == -1; // engine forces exactly one tick
+    ((void(__cdecl *)())0x61c1d0)();
+    if (g_cfg.highFps && !singleStep && !Mem<int>(0x90a31c)) // leave cutscene fast-forward alone
+        FractionalTicks();
+    if (g_cfg.stats) Stats();
+}
+
+static void FractionalTicks() {
+    int n = Mem<int>(0x8bb374); // real ticks this frame, already clamped by the engine
+    float f = (float)(Mem<double>(0xa0cb98) * 60.0);
+    if (n >= 5) f = (float)n; // engine clamped a long frame: stay consistent with it
+    else if (f > 5) f = 5;
+    Mem<float>(0x8bb37c) = f;
+    if (Mem<int>(0x9ebddc) == 0) Mem<float>(0x8bb380) = f; // game ticks stay 0 while paused
+}
+
+void TimingInit() {
+    QueryPerformanceFrequency(&g_qpcFreq);
+    QueryPerformanceCounter(&g_qpcOrigin);
+    timeBeginPeriod(1); // 1 ms Sleep granularity for the limiter
+
+    oTimerInit = (decltype(oTimerInit))Hook(0x4242e0, {0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf8}, hTimerInit);
+    if (!oTimerInit) return; // keep the stock timer whole rather than half-replaced
+    JumpTo(0x4243e0, {0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf8, 0x83, 0xec, 0x28}, hTimerUpdate);
+
+    RetargetCall(0x43e06a, 0x61c1d0, hTickStart);
+
+    int cap = g_cfg.fpsLimit;
+    if (!g_cfg.highFps && (cap <= 0 || cap > 60)) return; // stock: 1/61 s limiter, >= 1 tick per frame
+
+    // Limiter interval: "mov dword [esp], 1/61" inside timeTickStart.
+    if (Check(0x61c26a, {0xc7, 0x44, 0x24, 0x00, 0x8a, 0x4b, 0x86, 0x3c})) Set(0x61c26e, cap > 0 ? 1.0f / cap : 0.0f);
+    if (!g_cfg.highFps) return;
+
+    // "if (ticks == 0) ticks = 1": let short frames report zero int ticks.
+    if (!PatchBytes(0x61c308, {0x85, 0xc0, 0x75, 0x0a, 0xb8, 0x01}, {0x85, 0xc0, 0xeb, 0x0a})) g_cfg.highFps = false;
+}

@@ -1,0 +1,82 @@
+// Resolution override, windowed / vsync control, hor+ widescreen.
+#include "mod.h"
+#include <cstdio>
+
+// The game derives its projection aspect as (H * 1/3) / (W * 1/4) and then multiplies by
+// viewportW / viewportH, which pins a full-screen view to 4:3. Each of these sites loads the
+// shared 1/3 constant; they are repointed to this value (0.25 * W / H) so the expression becomes 1.
+static float g_aspectK = 1.0f / 3;
+
+static const uintptr_t kAspectSites[] = {
+    0x442f7f, 0x444c38, 0x448ad7, 0x44975b, 0x421ca0, 0x4223bc, 0x424775, 0x4c90d2, 0x4cab80, 0x4e0741, 0x4e0940,
+    0x4e0b7d, 0x4e0e36, 0x4e489d, 0x4e4b61, 0x4e50ba, 0x505b65, 0x506ff0, 0x507dda, 0x52be9c, 0x5c3c3b,
+};
+
+static int &ScreenW() { return Mem<int>(0x872500); }
+static int &ScreenH() { return Mem<int>(0x872504); }
+
+void DisplayFrame() {
+    if (g_cfg.widescreen && ScreenW() > 0 && ScreenH() > 0) g_aspectK = 0.25f * ScreenW() / ScreenH();
+}
+
+// ---- resolution: answer the game's cfg lookups for scr_width / scr_height / scr_hz ----
+static char g_sW[12], g_sH[12], g_sHz[12];
+
+static const char *__cdecl hGetVar(const char *name, const char *def) {
+    if (name == (const char *)0x7cc408) return g_sW;
+    if (name == (const char *)0x7cc3f8) return g_sH;
+    if (name == (const char *)0x7cc3ec) return g_sHz;
+    return ((const char *(__cdecl *)(const char *, const char *))0x4051b0)(name, def);
+}
+
+// ---- device settings: DXUTFindValidDeviceSettings(out, in, match) ----
+// Offsets into DXUTDeviceSettings (D3DPRESENT_PARAMETERS starts at +0x10).
+enum { kWidth = 0x10 / 4, kHeight = 0x14 / 4, kWindowed = 0x30 / 4, kRefresh = 0x40 / 4, kInterval = 0x44 / 4 };
+// Offsets into DXUTMatchOptions; values: 0 ignore input, 1 preserve input, 2 closest to input.
+enum { kMatchRefresh = 0x34 / 4, kMatchInterval = 0x38 / 4 };
+
+static int __cdecl hFindValidSettings(uint32_t *out, uint32_t *in, uint32_t *match) {
+    if (g_cfg.windowed) {
+        in[kWindowed] = 1;
+        in[kRefresh] = 0;
+    }
+    match[kMatchRefresh] = 2;
+    match[kMatchInterval] = 1;
+    in[kInterval] = g_cfg.vsync ? 1 /* D3DPRESENT_INTERVAL_ONE */ : 0x80000000 /* IMMEDIATE */;
+    int hr = ((int(__cdecl *)(uint32_t *, uint32_t *, uint32_t *))0x645a30)(out, in, match);
+    if (hr >= 0) {
+        Log("device: %ux%u @%u Hz, %s, interval %08X", out[kWidth], out[kHeight], out[kRefresh],
+            out[kWindowed] ? "windowed" : "fullscreen", out[kInterval]);
+        // If the exact mode was unavailable DXUT picked the closest one; keep the game's
+        // "device" and "chosen" sizes equal to what was really created.
+        ScreenW() = Mem<int>(0x8724f4) = out[kWidth];
+        ScreenH() = Mem<int>(0x8724f8) = out[kHeight];
+        DisplayFrame();
+    }
+    return hr;
+}
+
+void DisplayInit() {
+    SetProcessDPIAware(); // real pixels for the desktop mode, window size and mouse
+
+    DEVMODEA dm = {};
+    dm.dmSize = sizeof dm;
+    EnumDisplaySettingsA(nullptr, ENUM_CURRENT_SETTINGS, &dm);
+    int w = g_cfg.width > 0 ? g_cfg.width : dm.dmPelsWidth;
+    int h = g_cfg.height > 0 ? g_cfg.height : dm.dmPelsHeight;
+    int hz = g_cfg.refresh > 0 ? g_cfg.refresh : dm.dmDisplayFrequency;
+    snprintf(g_sW, sizeof g_sW, "%d", w);
+    snprintf(g_sH, sizeof g_sH, "%d", h);
+    snprintf(g_sHz, sizeof g_sHz, "%d", hz);
+    Log("requesting %dx%d @%d Hz", w, h, hz);
+
+    for (uintptr_t call : {0x41615e, 0x416178, 0x416192, 0x419eb9, 0x419ed3, 0x419eed}) RetargetCall(call, 0x4051b0, hGetVar);
+    RetargetCall(0x41a0a0, 0x645a30, hFindValidSettings);
+
+    // Options-menu mode filter (5 hard-coded 4:3/5:4 sizes, 60-85 Hz): accept every mode.
+    PatchBytes(0x4171b0, {0x8b, 0x44, 0x24, 0x0c, 0x83, 0xf8}, {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3});
+
+    if (g_cfg.widescreen)
+        for (uintptr_t site : kAspectSites)
+            if (Check(site, {0xd8, 0x0d, 0x70, 0xcc, 0x7c, 0x00})) Set(site + 2, &g_aspectK);
+}

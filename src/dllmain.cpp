@@ -1,13 +1,12 @@
 // Second Sight modernisation mod: dinput8.dll proxy.
 // The game exe is fixed at base 0x400000 (no ASLR) and its .text is decrypted by the
 // Steam stub at startup, so patches are applied from an early IAT hook once the code is readable.
-#define WIN32_LEAN_AND_MEAN
-#define _CRT_SECURE_NO_WARNINGS
-#include <windows.h>
+#include "mod.h"
 #include <cstdarg>
 #include <cstdio>
-#include <cstring>
+#include <cstdlib>
 
+Config g_cfg;
 static char g_dir[MAX_PATH]; // game folder, with trailing backslash
 
 void Log(const char *fmt, ...) {
@@ -25,21 +24,103 @@ void Log(const char *fmt, ...) {
     fclose(f);
 }
 
-// ---- memory patch helpers -------------------------------------------------
-void Patch(void *addr, const void *data, size_t n) {
-    DWORD old;
-    VirtualProtect(addr, n, PAGE_EXECUTE_READWRITE, &old);
-    memcpy(addr, data, n);
-    VirtualProtect(addr, n, old, &old);
+// ---- patch helpers -----------------------------------------------------------
+bool Check(uintptr_t addr, std::initializer_list<uint8_t> expect) {
+    if (!memcmp((void *)addr, expect.begin(), expect.size())) return true;
+    Log("PATCH SKIPPED: unexpected bytes at %08X", (unsigned)addr);
+    return false;
 }
-template <class T> void Set(uintptr_t addr, T v) { Patch((void *)addr, &v, sizeof v); }
-// Write "E8/E9 rel32" at addr; nops pads the rest of an overwritten instruction sequence.
-void Detour(uintptr_t addr, void *target, bool call, int nops = 0) {
-    BYTE buf[16];
-    buf[0] = call ? 0xE8 : 0xE9;
-    *(int *)(buf + 1) = (int)((uintptr_t)target - (addr + 5));
-    memset(buf + 5, 0x90, nops);
-    Patch((void *)addr, buf, 5 + nops);
+
+void Patch(uintptr_t addr, const void *data, size_t n) {
+    DWORD old;
+    VirtualProtect((void *)addr, n, PAGE_EXECUTE_READWRITE, &old);
+    memcpy((void *)addr, data, n);
+    VirtualProtect((void *)addr, n, old, &old);
+}
+
+bool PatchBytes(uintptr_t addr, std::initializer_list<uint8_t> expect, std::initializer_list<uint8_t> repl) {
+    if (!Check(addr, expect)) return false;
+    Patch(addr, repl.begin(), repl.size());
+    return true;
+}
+
+static void WriteRel(uintptr_t addr, uint8_t op, void *target) {
+    uint8_t buf[5] = {op};
+    *(int32_t *)(buf + 1) = (int32_t)((uintptr_t)target - (addr + 5));
+    Patch(addr, buf, 5);
+}
+
+bool RetargetCall(uintptr_t addr, uintptr_t oldTarget, void *fn) {
+    if (Mem<uint8_t>(addr) != 0xE8 || addr + 5 + Mem<int32_t>(addr + 1) != oldTarget) {
+        Log("PATCH SKIPPED: %08X is not a call to %08X", (unsigned)addr, (unsigned)oldTarget);
+        return false;
+    }
+    WriteRel(addr, 0xE8, fn);
+    return true;
+}
+
+bool JumpTo(uintptr_t addr, std::initializer_list<uint8_t> expect, void *fn) {
+    if (!Check(addr, expect)) return false;
+    WriteRel(addr, 0xE9, fn);
+    return true;
+}
+
+void *Hook(uintptr_t addr, std::initializer_list<uint8_t> expect, void *fn) {
+    if (!Check(addr, expect)) return nullptr;
+    size_t len = expect.size();
+    auto *tramp = (uint8_t *)VirtualAlloc(nullptr, len + 5, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    memcpy(tramp, (void *)addr, len);
+    tramp[len] = 0xE9;
+    *(int32_t *)(tramp + len + 1) = (int32_t)(addr + len - ((uintptr_t)tramp + len + 5));
+    WriteRel(addr, 0xE9, fn);
+    return tramp;
+}
+
+// ---- configuration -----------------------------------------------------------
+static void LoadConfig() {
+    char ini[MAX_PATH], buf[32];
+    snprintf(ini, sizeof ini, "%sssmod.ini", g_dir);
+    auto I = [&](const char *sec, const char *key, int def) { return (int)GetPrivateProfileIntA(sec, key, def, ini); };
+    auto F = [&](const char *sec, const char *key, const char *def) {
+        GetPrivateProfileStringA(sec, key, def, buf, sizeof buf, ini);
+        return (float)atof(buf);
+    };
+    g_cfg.width = I("Display", "Width", 0);
+    g_cfg.height = I("Display", "Height", 0);
+    g_cfg.refresh = I("Display", "RefreshRate", 0);
+    g_cfg.windowed = I("Display", "Windowed", 0) != 0;
+    g_cfg.vsync = I("Display", "VSync", 1) != 0;
+    g_cfg.widescreen = I("Display", "Widescreen", 1) != 0;
+    g_cfg.fpsLimit = I("Framerate", "Limit", 0);
+    g_cfg.highFps = I("Framerate", "HighFps", 1) != 0;
+    g_cfg.stats = I("Debug", "Stats", 0) != 0;
+    g_cfg.pad = I("Gamepad", "Enabled", 1) != 0;
+    g_cfg.invertY = I("Gamepad", "InvertY", 0) != 0;
+    g_cfg.rumble = I("Gamepad", "Rumble", 1) != 0;
+    g_cfg.deadzone = F("Gamepad", "Deadzone", "0.15");
+    g_cfg.lookX = F("Gamepad", "LookSpeedX", "1400");
+    g_cfg.lookY = F("Gamepad", "LookSpeedY", "900");
+}
+
+// ---- startup trigger ---------------------------------------------------------
+// First bytes of the cfg loader at 0x416120 once decrypted; identifies the supported exe build.
+static const uint8_t kSig[] = {0x68, 0x38, 0xC4, 0x7C, 0x00, 0x68, 0x28, 0xC4, 0x7C, 0x00};
+static bool g_patched;
+
+static void TryPatch() {
+    if (g_patched || memcmp((void *)0x416120, kSig, sizeof kSig)) return;
+    g_patched = true;
+    LoadConfig();
+    Log("game code decrypted; applying patches");
+    DisplayInit();
+    TimingInit();
+    InputInit();
+}
+
+static BOOL(WINAPI *oGetVersionExA)(LPOSVERSIONINFOA);
+static BOOL WINAPI hGetVersionExA(LPOSVERSIONINFOA p) {
+    TryPatch();
+    return oGetVersionExA(p);
 }
 
 // Replace an imported function of the main exe; returns the original.
@@ -55,37 +136,14 @@ static void *HookIAT(const char *dll, const char *func, void *repl) {
             if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
             if (strcmp(((IMAGE_IMPORT_BY_NAME *)(base + names->u1.AddressOfData))->Name, func)) continue;
             void *orig = (void *)slots->u1.Function;
-            Patch(&slots->u1.Function, &repl, sizeof repl);
+            Patch((uintptr_t)&slots->u1.Function, &repl, sizeof repl);
             return orig;
         }
     }
     return nullptr;
 }
 
-// ---- startup trigger ------------------------------------------------------
-// First bytes of the cfg loader at 0x416120 once decrypted; identifies the supported exe build.
-static const BYTE kSig[] = {0x68, 0x38, 0xC4, 0x7C, 0x00, 0x68, 0x28, 0xC4, 0x7C, 0x00};
-static bool g_patched;
-
-static void ApplyPatches() {
-    Log("game code decrypted; applying patches");
-}
-
-static void TryPatch(const char *from) {
-    if (g_patched) return;
-    if (memcmp((void *)0x416120, kSig, sizeof kSig)) return;
-    g_patched = true;
-    Log("trigger: %s", from);
-    ApplyPatches();
-}
-
-static BOOL(WINAPI *oGetVersionExA)(LPOSVERSIONINFOA);
-static BOOL WINAPI hGetVersionExA(LPOSVERSIONINFOA p) {
-    TryPatch("GetVersionExA");
-    return oGetVersionExA(p);
-}
-
-// ---- dinput8 proxy --------------------------------------------------------
+// ---- dinput8 proxy -----------------------------------------------------------
 extern "C" HRESULT WINAPI DirectInput8Create(HINSTANCE inst, DWORD ver, const GUID &iid, void **out, void *outer) {
     static HRESULT(WINAPI * real)(HINSTANCE, DWORD, const GUID &, void **, void *);
     if (!real) {
@@ -94,7 +152,6 @@ extern "C" HRESULT WINAPI DirectInput8Create(HINSTANCE inst, DWORD ver, const GU
         strcat_s(path, "\\dinput8.dll");
         real = (decltype(real))GetProcAddress(LoadLibraryA(path), "DirectInput8Create");
     }
-    TryPatch("DirectInput8Create");
     if (!g_patched) Log("WARNING: unsupported exe build, no patches applied");
     return real ? real(inst, ver, iid, out, outer) : E_FAIL;
 }
@@ -106,7 +163,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *) {
         *(strrchr(g_dir, '\\') + 1) = 0;
         Log("ssmod loaded");
         oGetVersionExA = (decltype(oGetVersionExA))HookIAT("KERNEL32.dll", "GetVersionExA", hGetVersionExA);
-        Log("GetVersionExA hook: %p", oGetVersionExA);
+        if (!oGetVersionExA) Log("WARNING: GetVersionExA import not found, no patches applied");
     }
     return TRUE;
 }
