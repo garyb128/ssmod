@@ -109,7 +109,7 @@ void DisplayInit() {
     WideUvFix();
     if (g_cfg.skipCutscenes) SkipCutscenes();
     if (g_cfg.skipIntro) SkipIntro();
-    if (!g_cfg.letterbox) {
+    if (g_cfg.removeLetterboxing) {
         // Cinematics: the two bar quads (cdecl, the caller pops the arguments later).
         PatchBytes(0x542ffe, {0xe8, 0x2d, 0xfd, 0xec, 0xff}, {0x90, 0x90, 0x90, 0x90, 0x90});
         PatchBytes(0x54302a, {0xe8, 0x01, 0xfd, 0xec, 0xff}, {0x90, 0x90, 0x90, 0x90, 0x90});
