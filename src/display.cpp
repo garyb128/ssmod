@@ -60,8 +60,8 @@ static int __cdecl hFindValidSettings(uint32_t *out, uint32_t *in, uint32_t *mat
 // two logo movies (trailers/stngf, stngc), state 2 waits 420 ticks (7 s, not skippable),
 // state 3 waits another 420 or a button, then the front end starts.
 static void SkipIntro() {
-    // The first movie call only initialises the player; the second one starts playback.
-    PatchBytes(0x4af46f, {0xe8, 0x6c, 0x00, 0x18, 0x00}, {0x90, 0x90, 0x90, 0x90, 0x90});
+    // Jump over both logo movies (trailers/stngf, stngc: a blocking player with no skip).
+    PatchBytes(0x4af460, {0x68, 0x3c}, {0xeb, 0x15});
     PatchBytes(0x4af4b4, {0x3d, 0xa4, 0x01, 0x00, 0x00}, {0x3d, 0x00, 0x00, 0x00, 0x00});             // cmp eax, 0
     PatchBytes(0x4af508, {0x81, 0xf9, 0xa4, 0x01, 0x00, 0x00}, {0x81, 0xf9, 0x00, 0x00, 0x00, 0x00}); // cmp ecx, 0
 }

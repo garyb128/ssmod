@@ -7,6 +7,7 @@
 // the immediate-mode layer (Begin 0x40dcf0 locks, End 0x40e100 draws) is multiplied by s.
 // Edge and centre anchoring survive because the edges themselves are virtual. Front-end
 // menus never reach these passes (they render into a texture) and are left alone.
+#include <utility>
 #include "mod.h"
 #include <cfloat>
 
@@ -153,6 +154,51 @@ static uintptr_t __cdecl VsLeave() {
         __asm { popad }                                         \
         __asm { ret }                                           \
     }
+// The reverse: runs `target` on the real screen from inside a virtualised pass.
+static uintptr_t g_realRet;
+static float g_suspended;
+static void __cdecl VsSuspend(uintptr_t ret) {
+    g_realRet = ret;
+    if (!g_hud) return;
+    g_suspended = g_hud;
+    for (int i = 0; i < 2; i++) std::swap(g_saved[i], (&Mem<int>(0x872500))[i]);
+    if (g_view)
+        for (int i = 0; i < 10; i++) std::swap(g_saved[2 + i], g_view[i]);
+    g_hud = 0;
+}
+static uintptr_t __cdecl VsResume() {
+    if (g_suspended) {
+        for (int i = 0; i < 2; i++) std::swap(g_saved[i], (&Mem<int>(0x872500))[i]);
+        if (g_view)
+            for (int i = 0; i < 10; i++) std::swap(g_saved[2 + i], g_view[i]);
+        g_hud = g_suspended, g_suspended = 0;
+    }
+    return g_realRet;
+}
+#define REAL(name, target)                                      \
+    static __declspec(naked) void name() {                      \
+        __asm { pushad }                                        \
+        __asm { pushfd }                                        \
+        __asm { push dword ptr [esp + 36] }                     \
+        __asm { call VsSuspend }                                \
+        __asm { add esp, 4 }                                    \
+        __asm { popfd }                                         \
+        __asm { popad }                                         \
+        __asm { add esp, 4 }                                    \
+        __asm { mov eax, target }                               \
+        __asm { call eax }                                      \
+        __asm { sub esp, 4 }                                    \
+        __asm { pushad }                                        \
+        __asm { pushfd }                                        \
+        __asm { call VsResume }                                 \
+        __asm { mov [esp + 36], eax }                           \
+        __asm { popfd }                                         \
+        __asm { popad }                                         \
+        __asm { ret }                                           \
+    }
+REAL(hBlurA, 0x4d2df0) // cinematic screen effects, drawn inside the subtitle pass
+REAL(hBlurB, 0x4d3060)
+
 VIRTUAL(hHud, oHud)             // 0x638200 HUD root
 VIRTUAL(hHudExtra, oHudExtra)   // 0x61e860 corner indicator
 VIRTUAL(hSubtitles, oSubtitles) // 0x542d80 subtitles and letterbox text
@@ -227,6 +273,8 @@ void UiInit() {
     RetargetCall(0x545011, 0x638200, hHud);
     RetargetCall(0x545016, 0x61e860, hHudExtra);
     RetargetCall(0x546163, 0x542d80, hSubtitles);
+    RetargetCall(0x542dde, 0x4d2df0, hBlurA);
+    RetargetCall(0x542e09, 0x4d3060, hBlurB);
     oMessage = Hook(0x639b50, {0x53, 0x55, 0x8b, 0x6c, 0x24, 0x14}, hMessage);
     oMessage2 = Hook(0x639db0, {0x8b, 0x44, 0x24, 0x0c, 0x8b, 0x4c, 0x24, 0x08}, hMessage2);
 }
