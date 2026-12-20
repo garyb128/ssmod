@@ -21,13 +21,45 @@ static int &ScreenH() { return Mem<int>(0x872504); }
 static void(__cdecl *oSetCamProj)(float, float, float, float);
 // Cutscenes keep their authored framing: cinematics (level flag 0x20000000, index 0x2d is the
 // front-end loop) and script cutscenes ([0xa0a704] = owning script).
+// Only the cameras the player steers are widened. The fixed room cameras sit outside the
+// walls and are framed so the picture stays inside the room; a wider view shows past it.
+// Camera type at camera+0x218 (from the level's camera object), as logged in play:
+// 14 fixed room camera, 15 dynamic camera, 0 first person, 24 the stick-steered psi camera
+// (0x5a88b0), which keeps the framing of the camera it was entered from; 16 cinematic,
+// 27 script cutscene, 3 front end. 13 is handled with 14 and 15 by the game and not seen yet.
+// Returns 1 for a camera the player steers, 0 for a fixed room camera, -1 for anything else.
+static int CameraKind() {
+    static bool free;
+    auto cam = Mem<uintptr_t>(0xa7bb94);
+    if (!cam) return -1;
+    int type = Mem<int>(cam + 0x218);
+    if (type == 13 || type == 14) free = false;
+    else if (type == 15 || type == 0) free = true;
+    else if (type != 24) return -1;
+    return free;
+}
+// Fixed room cameras are also framed for 4:3, and the widescreen fix adds width, which shows
+// past the room at the sides. They are zoomed in until the sides match the 4:3 framing.
 static float ScaleFov(float fov) {
     if (((Mem<unsigned>(0xa2beb8) & 0x20000000) && Mem<int>(0xa2beec) != 0x2d) || Mem<int>(0xa0a704)) return fov;
+    float k = 1;
+    int kind = CameraKind();
+    if (kind == 1 && g_cfg.fov > 0) k = g_cfg.fov;
+    if (kind == 0 && g_cfg.widescreen && ScreenW() * 3 > ScreenH() * 4) k = ScreenH() * 4.0f / (ScreenW() * 3.0f);
+    if (k == 1) return fov;
     const float kHalfRad = 3.14159265f / 360;
-    float f = atanf(tanf(fov * kHalfRad) * g_cfg.fov) / kHalfRad;
+    float f = atanf(tanf(fov * kHalfRad) * k) / kHalfRad;
     return f > 1 && f < 170 ? f : fov;
 }
 static void __cdecl hSetCamProj(float zNear, float zFar, float aspect, float fov) {
+    // Camera type (camera+0x218, from the level's camera object), logged to tell the fixed
+    // room cameras from the free one.
+    static int lastType = -1, lines;
+    auto cam = Mem<uintptr_t>(0xa7bb94);
+    if (cam && Mem<int>(cam + 0x218) != lastType && lines < 200) {
+        lines++;
+        Log("camera: type %d, flags %08X, fov %.1f", lastType = Mem<int>(cam + 0x218), Mem<unsigned>(cam + 0x21c), fov);
+    }
     oSetCamProj(zNear, zFar, aspect, ScaleFov(fov));
 }
 // The culling frustum is built separately (0x442f40(camera, planes), call at 0x44a4f6) from the
@@ -38,6 +70,30 @@ static void __cdecl hCullFrustum(uintptr_t cam, void *planes) {
     fov = ScaleFov(saved);
     ((void(__cdecl *)(uintptr_t, void *))0x442f40)(cam, planes);
     fov = saved;
+}
+// The room renderer 0x436bd0 draws its depth-biased layers (0x4c9040, 0x4cab00) with a
+// projection of their own, built from the camera's angle at +0x374 (near and far * 1.005).
+// Both load the angle with a 6-byte fld, replaced by a call that leaves the widened angle on
+// the FPU stack instead.
+static float __cdecl CamFov() { return ScaleFov(Mem<float>(Mem<uintptr_t>(0xa7bb94) + 0x374)); }
+__declspec(naked) static void hLoadCamFov() {
+    __asm {
+        push eax
+        push ecx
+        push edx
+        call CamFov
+        pop edx
+        pop ecx
+        pop eax
+        ret
+    }
+}
+static void CallAt(uintptr_t addr, std::initializer_list<uint8_t> expect, void *fn) { // 6-byte site
+    if (!Check(addr, expect)) return;
+    uint8_t code[6] = {0xe8, 0, 0, 0, 0, 0x90};
+    int32_t rel = (int32_t)((uintptr_t)fn - (addr + 5));
+    memcpy(code + 1, &rel, 4);
+    Patch(addr, code, sizeof code);
 }
 
 void DisplayFrame() {
@@ -134,9 +190,12 @@ void DisplayInit() {
     WideUvFix();
     if (g_cfg.skipCutscenes) SkipCutscenes();
     if (g_cfg.skipIntro) SkipIntro();
-    if (g_cfg.fov > 0 && g_cfg.fov != 1)
-        if ((oSetCamProj = (decltype(oSetCamProj))Hook(0x4433a0, {0xa1, 0x28, 0xa6, 0xa0, 0x00}, hSetCamProj)))
+    if ((g_cfg.fov > 0 && g_cfg.fov != 1) || g_cfg.widescreen)
+        if ((oSetCamProj = (decltype(oSetCamProj))Hook(0x4433a0, {0xa1, 0x28, 0xa6, 0xa0, 0x00}, hSetCamProj))) {
             RetargetCall(0x44a4f6, 0x442f40, hCullFrustum);
+            CallAt(0x4c90b7, {0xd9, 0x80, 0x74, 0x03, 0x00, 0x00}, hLoadCamFov);
+            CallAt(0x4cab6a, {0xd9, 0x81, 0x74, 0x03, 0x00, 0x00}, hLoadCamFov);
+        }
     if (g_cfg.removeLetterboxing) {
         // Cinematics: the two bar quads (cdecl, the caller pops the arguments later).
         PatchBytes(0x542ffe, {0xe8, 0x2d, 0xfd, 0xec, 0xff}, {0x90, 0x90, 0x90, 0x90, 0x90});

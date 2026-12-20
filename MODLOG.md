@@ -116,3 +116,59 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - [S] Menu gather 0x4b50c0: loops pads 0..3 by menu+0x3c bit mask; cursor flag is taken from screen menu+0x38, cursor position from the current screen; nine actions, masks at 0x921b28 (up, down, left, right, accept, back, 3 extras), timers at screen+0x7c, last held at screen+0x78. Front-end screens 0x4afbd0 / 0x4b0820 / 0x4b0da0 read pressed bits via 0x4a1540 (d-pad 4/8, face buttons, Esc).
 - [R] Level select is a carousel inside the menu system: buttons type 7 with item flag 4 (+0x20). Menu items: types 4/7/8 are the selectable ones (0x4b2d20); flag 4 is skipped by the pad navigation (0x4ba8e8..) and by accept (0x4baaec tests flags 5 before calling item+0x2c). Log on that screen showed selected = 0 and no reads through 0x4a1540, so the list screens 0x4afbd0/0x4b0820/0x4b0da0 are not it.
 - [S] Mod keeps cursor mode on for a menu with no pad-selectable item (pointer driven by the game's own cursor code, A = click). Untested. PadLog also traces callers of 0x53ef00 / 0x53ef40.
+
+## Icon pack for non-PlayStation pads
+
+- Inline icon codes are 0x0B plus a character. The renderer 0x611f70 takes the icon path when
+  isdigit passes (call 0x6121a3) and `char - '1'` is below 9 (0x6121ba; the width pass has the
+  same limit at 0x6109ed). Characters from 'A' up are a separate animated-sprite path (table
+  0x8ba3a0), so the icon range can grow to exactly 16: '1'..'@'.
+- Handle table 0xa0d4a0: slots 0-4 are stdbutton1..5 (32x32), 5-7 empty, 8 another texture.
+- Icon draw: handle loaded at 0x6121cc, bound at 0x612218, drawn immediately through the
+  callback, font texture bound again at 0x612299. The bind reads the entry size, and the
+  texture apply 0x415f70 reads the D3D texture pointer from the entry at draw time with no
+  caching, so swapping entry+0 between the two binds draws any texture at the icon's place.
+- Texture table: `[0x872278]` -> {entries, ..., low mark +8, count +0xc}, 32 bytes per entry:
+  +0 IDirect3DTexture9*, +0x14/+0x15 filter flags, +0x18 width, +0x1a height.
+- Icons: CC0 controller icon pack, "Default" style, Xbox and Nintendo sets, scaled to 64x64
+  by tools/make_icons.py into src/icons.bin and linked as a resource. Not tested in game yet.
+- Code expansion 0x610260 (jump table 0x61039c, index bytes 0x6103cc, codes '1'..'I'):
+  '1' 0x20 circle, '2' 0x80 cross, '3' 0x40 triangle, '4' 0x10 square, 'A' left/right pair,
+  'B' up/down pair, 'D'/'E' strings from [0x90a338], 'G' 0x400, 'H' 0x4000, 'I' 0x800; every
+  other code is dropped. Some text is expanded twice, so an icon code returned from the
+  prompt hook is read again as a console code: the crouch prompt (square, west button) came
+  out as "\x0b3", was re-read as triangle and drew the north button. Pack icons 0-3 now use
+  the game's numbering and 0x610260 is wrapped to carry '5'..'@' through.
+- Expansion codes 'D' and 'E' are whole phrases ("movement keys", "the mouse", text table
+  +0x65d8/+0x65dc); with the pad in use the mod writes "the left stick"/"the right stick"
+  (English only).
+- Tutorial text is expanded when it appears and then kept, so it shows the device that was
+  in use at that moment.
+
+## FOV: second projection in the room renderer
+
+- Room visibility is a portal flood (driver 0x43aa10, recursion 0x4385c0, clipper 0x4381f0).
+  It projects portals with the matrix at [camera+0x20c] = view * projection, and the
+  projection ([camera+0x204]) is the one SetCamProj builds, so it follows the FOV hook.
+  Per-room screen rectangles land at camera+0x3b0 + room * 12, the visible list at +0x1092.
+- The room renderer 0x436bd0 draws extra layers through 0x4c9040 (three calls) and 0x4cab00,
+  each with its own BuildProj 0x616e00 from camera+0x374 (near and far * 1.005). Those kept
+  the stock angle, so their geometry did not line up with the widened picture. Mod replaces
+  the fld at 0x4c90b7 and 0x4cab6a. Other BuildProj callers use fixed angles. Untested.
+- Tutorial lines ("Try moving %3 to select different items") fill %n from 0x53fea0(1..4):
+  1, 2 "movement keys", 3, 4 "the mouse". Reached by tail jump from 0x53f4c0 for action codes
+  0x30..0x3b and by three direct calls. Hooked to name the sticks while the pad is in use.
+  The 0x610260 'D'/'E' codes are a different route to the same phrases.
+
+## FOV and fixed cameras
+
+- Camera type is camera+0x218, set from the first field of the level's camera object
+  (0x446fc0 -> 0x43ebc0). Logged in Isolation: 14 fixed room camera, 15 dynamic camera,
+  0 first person, 24 stick-steered psi camera (0x5a88b0), 16 cinematic, 27 script cutscene,
+  3 front end. The game groups 13 with 14 and 15 (0x449817); 13 not seen yet.
+- Fixed room cameras sit outside the walls, looking in through back faces, framed so the
+  picture stays inside the room. Any wider view shows past the room, so the FOV setting
+  now applies to types 15 and 0 only, and to 24 when entered from one of those.
+- Fixed cameras are also framed for 4:3; the widescreen fix adds width, which showed past the
+  room at the sides. On widescreen they are zoomed by (4/3)/(W/H) through the same hook, so
+  the sides match the 4:3 framing and the top and bottom are cropped.

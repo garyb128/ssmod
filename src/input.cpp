@@ -17,12 +17,16 @@
 //    one call where the menu reads the pad.
 #include "mod.h"
 #include "pad.h"
+#include <d3d9.h>
 #include <SDL3/SDL_gamepad.h>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <intrin.h>
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 struct GamePad {
     float deadzone;
@@ -99,6 +103,120 @@ static const struct { uint32_t mask; const char *name[3]; } kPromptNames[] = { /
 static const struct { uint32_t mask; const char *icon; } kPromptIcons[] = {
     {JOY_RIGHT2, "\x0b" "1"}, {JOY_DOWN2, "\x0b" "2"}, {JOY_UP2, "\x0b" "3"}, {JOY_LEFT2, "\x0b" "4"}, {JOY_BACK, "\x0b" "5"},
 };
+
+// Other pads get icons from a CC0 icon pack, built into the DLL (icons.bin: Xbox then Nintendo,
+// 16 icons each in kPackOrder order, 64x64 BGRA; see tools/make_icons.py). They ride on the
+// same inline icon path with codes 0x0B, '1'..'@':
+//  - the renderer takes the code as an icon when isdigit passes (call 0x6121a3) and the index
+//    is below 9 (0x6121ba; the width pass 0x6109ed has the same limit), so both are widened to 16;
+//  - it loads the texture handle from the table 0xa0d4a0 (0x6121cc), binds it (0x612218), draws
+//    at once and binds the font texture again (0x612299). The handle stays one of the game's
+//    32x32 button textures, for its size, and the D3D texture inside that texture table entry
+//    ([0x872278][0] + handle * 32) is swapped for the pack icon between the two binds.
+//
+// Some text goes through the code expansion 0x610260 twice. It turns '1'..'4' into the key
+// names for circle, cross, triangle and square and drops '5'..'@'. So the first four icons
+// keep the game's numbering, which makes a second pass ask for the same button again, and
+// hExpand carries the other codes through the pass as 0x01.
+static const uint32_t kPackOrder[16] = {JOY_RIGHT2, JOY_DOWN2, JOY_UP2, JOY_LEFT2, JOY_L1, JOY_R1, JOY_L2, JOY_R2,
+                                        JOY_PRESS1, JOY_PRESS2, JOY_START, JOY_BACK, JOY_UP1, JOY_DOWN1, JOY_LEFT1, JOY_RIGHT1};
+static char *(__cdecl *oExpand)(const char *);
+static char *__cdecl hExpand(const char *text) {
+    static char in[2048];
+    size_t n = 0;
+    for (; *text && n < sizeof in - 1; text++) {
+        // 'D' and 'E' become "movement keys" and "the mouse"; with the pad, name the sticks.
+        if (g_padActive && text[0] == 0x0b && (text[1] == 'D' || text[1] == 'E')) {
+            n += snprintf(in + n, sizeof in - n, "the %s stick", text[1] == 'D' ? "left" : "right");
+            if (n > sizeof in - 1) n = sizeof in - 1;
+            text++;
+        } else
+            in[n++] = text[0] == 0x0b && text[1] >= '5' && text[1] <= '@' ? 1 : text[0];
+    }
+    in[n] = 0;
+    char *out = oExpand(in);
+    for (char *c = out; *c; c++)
+        if (*c == 1) *c = 0x0b;
+    return out;
+}
+
+// Tutorial lines take the same two phrases through "%n" from 0x53fea0(1..4): 1 and 2 are
+// "movement keys", 3 and 4 "the mouse".
+static const char *(__cdecl *oStickPhrase)(int);
+static const char *__cdecl hStickPhrase(int n) {
+    if (g_padActive && n >= 1 && n <= 4) return n <= 2 ? "the left stick" : "the right stick";
+    return oStickPhrase(n);
+}
+
+static bool UsePackIcons() { return g_cfg.buttonIcons == 1 && PadFamily() != 1; }
+
+static IDirect3DTexture9 *PackTexture(unsigned idx) {
+    static IDirect3DDevice9 *dev;
+    static IDirect3DTexture9 *tex[2][16];
+    static const uint8_t *data;
+    if (!data) {
+        HMODULE mod = (HMODULE)&__ImageBase;
+        HRSRC res = FindResourceA(mod, MAKEINTRESOURCEA(1), (LPCSTR)RT_RCDATA);
+        if (res) data = (const uint8_t *)LockResource(LoadResource(mod, res));
+    }
+    auto cur = Mem<IDirect3DDevice9 *>(0x8dd0f4);
+    if (!data || !cur || idx >= 16) return nullptr;
+    if (cur != dev) { dev = cur; memset(tex, 0, sizeof tex); } // old ones went with their device
+    int fam = PadFamily() == 2;
+    auto &t = tex[fam][idx];
+    if (!t) {
+        const int n = 64;
+        D3DLOCKED_RECT lr;
+        if (FAILED(dev->CreateTexture(n, n, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, nullptr)))
+            return t = nullptr;
+        if (SUCCEEDED(t->LockRect(0, &lr, nullptr, 0))) {
+            const uint8_t *src = data + (fam * 16 + idx) * n * n * 4;
+            for (int y = 0; y < n; y++) memcpy((uint8_t *)lr.pBits + y * lr.Pitch, src + y * n * 4, n * 4);
+            t->UnlockRect(0);
+        }
+    }
+    return t;
+}
+
+static int __cdecl hIsIconCode(int c) { return c >= '0' && c <= '@'; }
+
+static unsigned g_iconIdx;
+static int __cdecl IconHandle(unsigned idx) {
+    g_iconIdx = idx;
+    return Mem<int>(0xa0d4a0 + 4 * (idx < (UsePackIcons() ? 5u : 9u) ? idx : 0));
+}
+static const uintptr_t kIconHandleResume = 0x6121d3;
+__declspec(naked) static void hIconHandle() { // replaces: mov esi, [eax*4 + 0xa0d4a0]
+    __asm {
+        push ecx
+        push edx
+        push eax
+        call IconHandle
+        add esp, 4
+        pop edx
+        pop ecx
+        mov esi, eax
+        jmp kIconHandleResume
+    }
+}
+
+static void **g_iconSlot;
+static void *g_iconSaved;
+static void __cdecl hIconBind(int handle) {
+    IDirect3DTexture9 *t = UsePackIcons() ? PackTexture(g_iconIdx) : nullptr;
+    if (t) {
+        g_iconSlot = (void **)(Mem<uintptr_t>(Mem<uintptr_t>(0x872278)) + handle * 32);
+        g_iconSaved = *g_iconSlot;
+        *g_iconSlot = t;
+    }
+    ((void(__cdecl *)(int))0x40fc20)(handle);
+}
+static void __cdecl hIconUnbind(int fontHandle) {
+    if (g_iconSlot) { *g_iconSlot = g_iconSaved; g_iconSlot = nullptr; }
+    ((void(__cdecl *)(int))0x40fc20)(fontHandle);
+}
+static bool g_packIcons; // the hooks above are in
+
 static const char *(__cdecl *oPromptName)(uint32_t);
 static const char *__cdecl hPromptName(uint32_t mask) {
     auto ret = (uintptr_t)_ReturnAddress();
@@ -111,6 +229,13 @@ static const char *__cdecl hPromptName(uint32_t mask) {
                 (lastDev = g_padActive) ? "gamepad" : "keyboard/mouse");
     }
     if (g_padActive && !keysMenu) {
+        if (g_packIcons && UsePackIcons())
+            for (int i = 0; i < 16; i++)
+                if (mask & kPackOrder[i]) {
+                    static char code[16][3];
+                    code[i][0] = 0x0b, code[i][1] = (char)('1' + i);
+                    return code[i];
+                }
         if (g_cfg.buttonIcons == 2 || (g_cfg.buttonIcons == 1 && PadFamily() == 1))
             for (auto &p : kPromptIcons)
                 if (mask & p.mask) return p.icon;
@@ -392,8 +517,9 @@ static void GamepadFrame() {
     float dt = FrameSeconds();
 
     // Keyboard and mouse as DirectInput just reported them: key[256] at 0x95aec0 (the poll
-    // files mouse wheel and buttons at 0xf0..0xf4), mouse movement at 0x95b648.
-    bool kbm = abs(Mem<int>(0x95b648)) + abs(Mem<int>(0x95b64c)) >= 3;
+    // files mouse wheel and buttons at 0xf0..0xf4). Mouse movement (0x95b648) does not count:
+    // Steam Input sends it from a pad's trackpad or gyro, which flipped prompts to key names.
+    bool kbm = false;
     for (int k = 0; k < 256 && !kbm; k += 4) kbm = Mem<uint32_t>(0x95aec0 + k) != 0;
 
     g_have = g_cfg.pad && Focused() && PadPoll(g_st, g_cfg.deadzone);
@@ -528,6 +654,22 @@ void InputInit() {
 
     oPromptName = (decltype(oPromptName))Hook(0x53fde0, {0x8b, 0x44, 0x24, 0x04, 0x33, 0xc9}, hPromptName);
     if (!oPromptName) oPromptName = (decltype(oPromptName))0x53fde0;
+
+    oStickPhrase = (decltype(oStickPhrase))Hook(0x53fea0, {0x8b, 0x44, 0x24, 0x04, 0x48}, hStickPhrase);
+
+    // Icon pack: all or nothing.
+    if (Check(0x6121a3, {0xe8, 0x00, 0x34, 0x1a, 0x00}) && Check(0x6121ba, {0x83, 0xf8, 0x09}) &&
+        Check(0x6109ed, {0x83, 0xf8, 0x09}) && Check(0x612218, {0xe8, 0x03, 0xda, 0xdf, 0xff}) &&
+        Check(0x612299, {0xe8, 0x82, 0xd9, 0xdf, 0xff}) &&
+        (oExpand = (decltype(oExpand))Hook(0x610260, {0x53, 0x8b, 0x5c, 0x24, 0x08}, hExpand)) &&
+        JumpTo(0x6121cc, {0x8b, 0x34, 0x85, 0xa0, 0xd4, 0xa0, 0x00}, hIconHandle)) {
+        RetargetCall(0x6121a3, 0x7b55a8, hIsIconCode);
+        Set<uint8_t>(0x6121bc, 16);
+        Set<uint8_t>(0x6109ef, 16);
+        RetargetCall(0x612218, 0x40fc20, hIconBind);
+        RetargetCall(0x612299, 0x40fc20, hIconUnbind);
+        g_packIcons = true;
+    }
 
     // Menus: all or nothing, the pieces depend on each other.
     if (Check(0x4b2230, {0xa1, 0x90, 0x71, 0xa5, 0x00}) && Check(0x4b9490, {0x53, 0x55, 0x56, 0x57, 0x33, 0xc0}) &&
