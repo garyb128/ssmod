@@ -9,7 +9,9 @@
 // ---- configuration (ssmod.ini next to the game exe) -------------------------
 struct Config {
     int width, height, refresh; // 0 = use the desktop mode
-    bool windowed, vsync, widescreen;
+    int windowed;               // 0 fullscreen, 1 window, 2 borderless window at the desktop size
+    int antiAliasing, anisotropy; // multisample count and anisotropic filter level; 0 = stock
+    bool vsync, widescreen;
     float uiScale; // in-level HUD/text size relative to a 480-line screen; 0 = stock
     float fov;     // field of view multiplier, 1.0 = stock
     bool skipCutscenes; // cutscenes can be skipped on first viewing too

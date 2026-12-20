@@ -88,7 +88,9 @@ static void LoadConfig() {
     g_cfg.width = I("Display", "Width", 0);
     g_cfg.height = I("Display", "Height", 0);
     g_cfg.refresh = I("Display", "RefreshRate", 0);
-    g_cfg.windowed = I("Display", "Windowed", 0) != 0;
+    g_cfg.windowed = I("Display", "Windowed", 0);
+    g_cfg.antiAliasing = I("Display", "AntiAliasing", 0);
+    g_cfg.anisotropy = I("Display", "Anisotropy", 0);
     g_cfg.vsync = I("Display", "VSync", 1) != 0;
     g_cfg.widescreen = I("Display", "Widescreen", 1) != 0;
     g_cfg.uiScale = F("Display", "UIScale", "1.0");

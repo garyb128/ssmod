@@ -2,6 +2,7 @@
 #include "mod.h"
 #include <cmath>
 #include <cstdio>
+#include <d3d9.h>
 
 // The game derives its projection aspect as (H * 1/3) / (W * 1/4) and then multiplies by
 // viewportW / viewportH, which pins a full-screen view to 4:3. Each of these sites loads the
@@ -96,8 +97,128 @@ static void CallAt(uintptr_t addr, std::initializer_list<uint8_t> expect, void *
     Patch(addr, code, sizeof code);
 }
 
+// [Display] Windowed=2: a windowed device at the desktop resolution in a window with no frame
+// that covers the screen. DXUT gives its window a caption and border; they are taken off
+// before the device is made and again whenever they come back.
+static BOOL CALLBACK FindGameWindow(HWND w, LPARAM out) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != GetCurrentProcessId() || GetWindow(w, GW_OWNER)) return TRUE;
+    *(HWND *)out = w;
+    return FALSE;
+}
+static void Borderless() {
+    static HWND wnd;
+    if (!wnd || !IsWindow(wnd)) {
+        wnd = nullptr;
+        EnumWindows(FindGameWindow, (LPARAM)&wnd);
+    }
+    if (!wnd) return;
+    LONG style = GetWindowLongA(wnd, GWL_STYLE);
+    if (!(style & (WS_CAPTION | WS_THICKFRAME))) return;
+    SetWindowLongA(wnd, GWL_STYLE, (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+    SetWindowPos(wnd, HWND_TOP, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), SWP_FRAMECHANGED);
+    Log("borderless: frame removed, window set to %dx%d", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+}
+
+// [Display] Anisotropy: the device's SetSamplerState (vtable slot 69) is replaced so that every
+// linear minification filter becomes anisotropic at the configured level.
+static HRESULT(__stdcall *oSetSamplerState)(IDirect3DDevice9 *, DWORD, D3DSAMPLERSTATETYPE, DWORD);
+static HRESULT __stdcall hSetSamplerState(IDirect3DDevice9 *dev, DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD value) {
+    if (type == D3DSAMP_MINFILTER && value == D3DTEXF_LINEAR) {
+        oSetSamplerState(dev, sampler, D3DSAMP_MAXANISOTROPY, g_cfg.anisotropy);
+        value = D3DTEXF_ANISOTROPIC;
+    }
+    return oSetSamplerState(dev, sampler, type, value);
+}
+
+// [Display] AntiAliasing. The game makes its own screen-sized depth buffer (0x417610,
+// CreateDepthStencilSurface with multisample type 0 pushed at 0x41766b) and keeps it bound while
+// it draws into its effect textures. Direct3D needs the depth buffer and the render target to have
+// the same sample count, so the game's buffer is made with the back buffer's count, and a spare
+// buffer without multisampling is bound whenever the target is a plain texture.
+static int g_msaa; // sample count the device was made with
+static IDirect3DSurface9 *g_spareDepth;
+static UINT g_spareW, g_spareH;
+static HRESULT(__stdcall *oSetRenderTarget)(IDirect3DDevice9 *, DWORD, IDirect3DSurface9 *);
+static HRESULT(__stdcall *oSetDepth)(IDirect3DDevice9 *, IDirect3DSurface9 *);
+static HRESULT(__stdcall *oReset)(IDirect3DDevice9 *, D3DPRESENT_PARAMETERS *);
+
+static void MatchDepth(IDirect3DDevice9 *dev) {
+    IDirect3DSurface9 *rt = nullptr, *ds = nullptr;
+    if (FAILED(dev->GetRenderTarget(0, &rt)) || !rt) return;
+    if (SUCCEEDED(dev->GetDepthStencilSurface(&ds)) && ds) {
+        D3DSURFACE_DESC r, d;
+        rt->GetDesc(&r);
+        ds->GetDesc(&d);
+        if (r.MultiSampleType != d.MultiSampleType) {
+            if (r.MultiSampleType != D3DMULTISAMPLE_NONE) {
+                if (auto main = Mem<IDirect3DSurface9 *>(0x8dd10c)) oSetDepth(dev, main);
+            } else {
+                if (g_spareDepth && (g_spareW < r.Width || g_spareH < r.Height)) {
+                    g_spareDepth->Release();
+                    g_spareDepth = nullptr;
+                }
+                if (!g_spareDepth) {
+                    g_spareW = r.Width > (UINT)ScreenW() ? r.Width : ScreenW();
+                    g_spareH = r.Height > (UINT)ScreenH() ? r.Height : ScreenH();
+                    dev->CreateDepthStencilSurface(g_spareW, g_spareH, d.Format, D3DMULTISAMPLE_NONE, 0, TRUE, &g_spareDepth, nullptr);
+                }
+                if (g_spareDepth && SUCCEEDED(oSetDepth(dev, g_spareDepth)))
+                    dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
+            }
+        }
+        ds->Release();
+    }
+    rt->Release();
+}
+static HRESULT __stdcall hSetRenderTarget(IDirect3DDevice9 *dev, DWORD i, IDirect3DSurface9 *surface) {
+    HRESULT hr = oSetRenderTarget(dev, i, surface);
+    if (i == 0) MatchDepth(dev);
+    return hr;
+}
+static HRESULT __stdcall hSetDepth(IDirect3DDevice9 *dev, IDirect3DSurface9 *surface) {
+    HRESULT hr = oSetDepth(dev, surface);
+    MatchDepth(dev);
+    return hr;
+}
+static HRESULT __stdcall hReset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *pp) {
+    if (g_spareDepth) g_spareDepth->Release(); // Reset fails while it exists
+    g_spareDepth = nullptr;
+    return oReset(dev, pp);
+}
+
+template <typename F> static void HookSlot(IDirect3DDevice9 *dev, int index, F hook, F &original) {
+    void **slot = *(void ***)dev + index;
+    original = (F)*slot;
+    void *fn = (void *)hook;
+    Patch((uintptr_t)slot, &fn, sizeof fn);
+}
+
+static void HookDevice() {
+    auto dev = Mem<IDirect3DDevice9 *>(0x8dd0f4);
+    if (!dev) return;
+    void **vt = *(void ***)dev;
+    if (g_msaa > 1 && vt[37] != (void *)hSetRenderTarget) {
+        HookSlot(dev, 16, hReset, oReset);
+        HookSlot(dev, 37, hSetRenderTarget, oSetRenderTarget);
+        HookSlot(dev, 39, hSetDepth, oSetDepth);
+    }
+    if (g_cfg.anisotropy <= 1 || vt[69] == (void *)hSetSamplerState) return;
+    D3DCAPS9 caps;
+    if (FAILED(dev->GetDeviceCaps(&caps)) || !(caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC)) return;
+    if ((DWORD)g_cfg.anisotropy > caps.MaxAnisotropy) g_cfg.anisotropy = caps.MaxAnisotropy;
+    HookSlot(dev, 69, hSetSamplerState, oSetSamplerState);
+    // The game sets its filters once, from win32/fx/_startup.fx (linear on samplers 0 and 1),
+    // before this hook is in; set those two again through it.
+    for (DWORD i = 0; i < 2; i++) dev->SetSamplerState(i, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    Log("anisotropic filtering: %dx", g_cfg.anisotropy);
+}
+
 void DisplayFrame() {
     if (g_cfg.widescreen && ScreenW() > 0 && ScreenH() > 0) g_aspectK = 0.25f * ScreenW() / ScreenH();
+    if (g_cfg.windowed == 2) Borderless();
+    if (g_cfg.anisotropy > 1 || g_msaa > 1) HookDevice();
 }
 
 // ---- resolution: answer the game's cfg lookups for scr_width / scr_height / scr_hz ----
@@ -112,7 +233,8 @@ static const char *__cdecl hGetVar(const char *name, const char *def) {
 
 // ---- device settings: DXUTFindValidDeviceSettings(out, in, match) ----
 // Offsets into DXUTDeviceSettings (D3DPRESENT_PARAMETERS starts at +0x10).
-enum { kWidth = 0x10 / 4, kHeight = 0x14 / 4, kWindowed = 0x30 / 4, kRefresh = 0x40 / 4, kInterval = 0x44 / 4 };
+enum { kWidth = 0x10 / 4, kHeight = 0x14 / 4, kFormat = 0x18 / 4, kFlags = 0x3c / 4, kMultiSample = 0x20 / 4, kMsQuality = 0x24 / 4, kSwapEffect = 0x28 / 4,
+       kWindowed = 0x30 / 4, kRefresh = 0x40 / 4, kInterval = 0x44 / 4 };
 // Offsets into DXUTMatchOptions; values: 0 ignore input, 1 preserve input, 2 closest to input.
 enum { kMatchRefresh = 0x34 / 4, kMatchInterval = 0x38 / 4 };
 
@@ -121,13 +243,34 @@ static int __cdecl hFindValidSettings(uint32_t *out, uint32_t *in, uint32_t *mat
         in[kWindowed] = 1;
         in[kRefresh] = 0;
     }
+    if (g_cfg.windowed == 2) Borderless();
     match[kMatchRefresh] = 2;
     match[kMatchInterval] = 1;
     in[kInterval] = g_cfg.vsync ? 1 /* D3DPRESENT_INTERVAL_ONE */ : 0x80000000 /* IMMEDIATE */;
     int hr = ((int(__cdecl *)(uint32_t *, uint32_t *, uint32_t *))0x645a30)(out, in, match);
     if (hr >= 0) {
-        Log("device: %ux%u @%u Hz, %s, interval %08X", out[kWidth], out[kHeight], out[kRefresh],
-            out[kWindowed] ? "windowed" : "fullscreen", out[kInterval]);
+        if (g_cfg.windowed == 2) { // DXUT fits a windowed size to the work area; any size is valid
+            out[kWidth] = GetSystemMetrics(SM_CXSCREEN);
+            out[kHeight] = GetSystemMetrics(SM_CYSCREEN);
+        }
+        // DXUT's list of device combinations only offers "no multisampling" here, whatever is
+        // asked for, so the count is checked with Direct3D and written into the result.
+        if (g_cfg.antiAliasing > 1) {
+            if (IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION)) {
+                for (int n = g_cfg.antiAliasing > 16 ? 16 : g_cfg.antiAliasing; n > 1; n--)
+                    if (SUCCEEDED(d3d->CheckDeviceMultiSampleType(out[0], (D3DDEVTYPE)out[1], (D3DFORMAT)out[kFormat],
+                                                                  out[kWindowed], (D3DMULTISAMPLE_TYPE)n, nullptr))) {
+                        out[kMultiSample] = n, out[kMsQuality] = 0;
+                        out[kSwapEffect] = D3DSWAPEFFECT_DISCARD; // required with multisampling
+                        out[kFlags] &= ~D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+                        Set<uint8_t>(0x41766c, g_msaa = n); // the game's own depth buffer
+                        break;
+                    }
+                d3d->Release();
+            }
+        }
+        Log("device: %ux%u @%u Hz, %s, interval %08X, multisample %u", out[kWidth], out[kHeight], out[kRefresh],
+            out[kWindowed] ? "windowed" : "fullscreen", out[kInterval], out[kMultiSample]);
         // If the exact mode was unavailable DXUT picked the closest one; keep the game's
         // "device" and "chosen" sizes equal to what was really created.
         ScreenW() = Mem<int>(0x8724f4) = out[kWidth];
@@ -211,8 +354,9 @@ void DisplayInit() {
     DEVMODEA dm = {};
     dm.dmSize = sizeof dm;
     EnumDisplaySettingsA(nullptr, ENUM_CURRENT_SETTINGS, &dm);
-    int w = g_cfg.width > 0 ? g_cfg.width : dm.dmPelsWidth;
-    int h = g_cfg.height > 0 ? g_cfg.height : dm.dmPelsHeight;
+    bool desktop = g_cfg.windowed == 2; // borderless is always the desktop size
+    int w = g_cfg.width > 0 && !desktop ? g_cfg.width : dm.dmPelsWidth;
+    int h = g_cfg.height > 0 && !desktop ? g_cfg.height : dm.dmPelsHeight;
     int hz = g_cfg.refresh > 0 ? g_cfg.refresh : dm.dmDisplayFrequency;
     snprintf(g_sW, sizeof g_sW, "%d", w);
     snprintf(g_sH, sizeof g_sH, "%d", h);
@@ -221,6 +365,7 @@ void DisplayInit() {
 
     for (uintptr_t call : {0x41615e, 0x416178, 0x416192, 0x419eb9, 0x419ed3, 0x419eed}) RetargetCall(call, 0x4051b0, hGetVar);
     RetargetCall(0x41a0a0, 0x645a30, hFindValidSettings);
+    Check(0x41766b, {0x6a, 0x00, 0x6a, 0x4b}); // push 0 (multisample type), push D3DFMT_D24S8
 
     // Options-menu mode filter (5 hard-coded 4:3/5:4 sizes, 60-85 Hz): accept every mode.
     PatchBytes(0x4171b0, {0x8b, 0x44, 0x24, 0x0c, 0x83, 0xf8}, {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3});

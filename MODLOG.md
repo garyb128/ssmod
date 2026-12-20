@@ -182,3 +182,41 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - Mod runs that draw in the virtual screen and, with the pad in use, shows "Press START"
   (text table +0x598, the console line). A connected pad now counts as the device in use
   until the first key press, so the title shows it from the start.
+
+## Borderless, multisampling, anisotropic filtering (untested)
+
+- DXUTDeviceSettings present parameters: +0x20 MultiSampleType, +0x24 quality, +0x28
+  SwapEffect; match options +0x20 multisample, +0x24 swap effect.
+- Windowed=2: windowed device at the desktop size; the DXUT window's caption and frame are
+  removed (before device creation and whenever they return) and it is placed at 0,0.
+- AntiAliasing: multisample count asked for with "closest" matching, swap effect discard.
+  Not known yet whether the game's render-to-texture effects accept a multisampled depth
+  buffer.
+- Anisotropy: IDirect3DDevice9 vtable slot 69 (SetSamplerState) replaced; linear min filters
+  become anisotropic. The calls at 0x41602f/0x416061 set address modes U and V, not filters.
+
+## Named textures
+
+- Resource list 0x915a58, 24 bytes each, count [0x91974c]: +0 type (3 = named texture),
+  +0xc name, +0x14 texture handle. Lookup by name 0x49f850; a fixed UI table at 0x87c950
+  (24 bytes: name, handle) is resolved by 0x4ad600 and read by id through 0x4ad350.
+- At the front end the list holds only textures/misc/* (39 entries: button art, logos, legal
+  screens, glows, igmtex, amountbar, book). The in-level HUD's own textures are not in that
+  dump; they need a dump taken in a level.
+- First test: borderless gave a 2540x1500 back buffer (DXUT fits windowed sizes to the work
+  area), multisample stayed 0 (DXUT's combination list only offers none here, the "closest"
+  request is ignored), and anisotropy had no effect: the game sets its filters once, from
+  win32/fx/_startup.fx (Min/Mag/Mip LINEAR on samplers 0 and 1), before the vtable hook is in,
+  and GetSamplerState is no help on this device. Now the result of FindValidDeviceSettings is
+  edited instead (desktop size; multisample count checked with CheckDeviceMultiSampleType,
+  swap effect discard, lockable back buffer flag off), and the hook sets samplers 0 and 1
+  again when it goes in. Untested.
+- Second test: device got 2560x1600, multisample 8, but the picture was dark and see-through.
+  The game makes its own screen-sized depth buffer at 0x417610 (CreateDepthStencilSurface,
+  D24S8, multisample type 0 pushed at 0x41766b, pointer [0x8dd10c], bound in 0x417720), and
+  keeps it bound while drawing into effect textures (0x40fcd0 switches only the target).
+  A depth buffer must have the target's sample count. Now: the pushed type is set to the
+  device's count, and device vtable hooks (Reset 16, SetRenderTarget 37,
+  SetDepthStencilSurface 39) bind a spare non-multisampled depth buffer, cleared, whenever
+  the target is a plain texture, and the game's buffer when it is the back buffer. Effects
+  drawn into textures therefore no longer see the scene's depth. Untested.
