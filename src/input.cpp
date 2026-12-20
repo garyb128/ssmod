@@ -1,22 +1,487 @@
-// Input fixes for high frame rates. (Gamepads are left to Steam Input.)
+// Input: gamepad support and cutscene skip.
 //
-// The game builds a console-style pad state from keyboard and mouse once per rendered frame
-// (builder 0x540830, after the DirectInput poll 0x53fba0).
+// The game still runs on its console pad layer: `Pad pads[4]` at 0x959910, filled once per
+// frame by the builder 0x540830 after the DirectInput poll 0x53fba0. The PC port fills pad 0
+// from keyboard and mouse and leaves the rest empty. The gamepad is merged into pad 0 in the
+// console button layout, so gameplay code sees it as the pad it was written for.
+//
+// Three places were rewritten for mouse and keys in the PC port and need more than that:
+//  - Look/aim reads mouse deltas (axes 3 and 4 are per-frame deltas, and some code calls the
+//    mouse getters directly), so the right stick is added to the mouse state as counts.
+//  - Menus run in mouse-cursor mode (per-screen flag at screen+0x10, set by 0x4b2230). In that
+//    mode the menu input gather 0x4b50c0 skips the four directions, and accept means "click
+//    the item under the cursor". With the flag clear the console navigation path runs
+//    (directions from CURSOR bits or the left stick, accept on the selected item). The flag
+//    is held clear while the gamepad is the device in use.
+//  - Menu accept/back are the Enter and Esc bits (table 0x921b28), added for A and B at the
+//    one call where the menu reads the pad.
 #include "mod.h"
+#include "pad.h"
+#include <SDL3/SDL_gamepad.h>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <intrin.h>
 
 struct GamePad {
     float deadzone;
     int connected;
     uint32_t prev, cur, pressed, released;
-    float axis[7];
-    int rumble;
+    float axis[7]; // [1] move X (+right), [2] move Y (+forward), [3] look X, [4] look Y
+    int rumble;    // 0..127, set by the game each frame
     uint32_t suppress;
 };
 static_assert(sizeof(GamePad) == 0x3c, "pad layout");
 
+// Game button masks (names as in secondsight.cfg).
+enum : uint32_t {
+    JOY_LEFT1 = 0x1, JOY_RIGHT1 = 0x2, JOY_UP1 = 0x4, JOY_DOWN1 = 0x8,     // d-pad
+    JOY_LEFT2 = 0x10, JOY_RIGHT2 = 0x20, JOY_UP2 = 0x40, JOY_DOWN2 = 0x80, // face buttons
+    JOY_BACK = 0x100, JOY_START = 0x200, JOY_L2 = 0x400, JOY_R2 = 0x800,
+    JOY_PRESS1 = 0x1000, JOY_PRESS2 = 0x2000, JOY_R1 = 0x4000, JOY_L1 = 0x8000,
+    KEY_ESCAPE = 0x20000, KEY_ENTER = 0x40000, // also the menu back / accept bits
+    JOY_CURSOR_UP = 0x80000, JOY_CURSOR_DOWN = 0x100000, JOY_CURSOR_LEFT = 0x200000, JOY_CURSOR_RIGHT = 0x400000,
+};
+
+static const struct { int sdl; uint32_t mask; } kButtons[] = {
+    {SDL_GAMEPAD_BUTTON_SOUTH, JOY_DOWN2},
+    {SDL_GAMEPAD_BUTTON_EAST, JOY_RIGHT2},
+    {SDL_GAMEPAD_BUTTON_WEST, JOY_LEFT2},
+    {SDL_GAMEPAD_BUTTON_NORTH, JOY_UP2},
+    {SDL_GAMEPAD_BUTTON_BACK, JOY_BACK},
+    {SDL_GAMEPAD_BUTTON_START, JOY_START},
+    {SDL_GAMEPAD_BUTTON_LEFT_STICK, JOY_PRESS1},
+    {SDL_GAMEPAD_BUTTON_RIGHT_STICK, JOY_PRESS2},
+    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, JOY_L1},
+    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, JOY_R1},
+    // The PC port's menus and map screens read the CURSOR bits (arrow keys) where the console
+    // versions read the d-pad, so the d-pad sends both, as the arrow keys' own bits are
+    // harmless in play.
+    {SDL_GAMEPAD_BUTTON_DPAD_UP, JOY_UP1 | JOY_CURSOR_UP},
+    {SDL_GAMEPAD_BUTTON_DPAD_DOWN, JOY_DOWN1 | JOY_CURSOR_DOWN},
+    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, JOY_LEFT1 | JOY_CURSOR_LEFT},
+    {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, JOY_RIGHT1 | JOY_CURSOR_RIGHT},
+};
+
+static PadState g_st;
+static bool g_have;       // a gamepad is connected and the game has focus
+static uint32_t g_bits;   // game button bits the gamepad holds this frame
+static bool g_padActive;  // the gamepad, not keyboard or mouse, gave the most recent input
+
+static bool Capturing() { return Mem<int>(0x95ba5c) != 0; } // controls menu is waiting for a key
+
+// ---- on-screen prompts -------------------------------------------------------
+// The game asks for the name of the key bound to a button mask (0x53fde0) and gets "'KEY'".
+// While the gamepad is in use, name the pad button that carries that mask instead.
+static const struct { uint32_t mask; const char *name[3]; } kPromptNames[] = { // Xbox, PlayStation, Nintendo
+    {JOY_DOWN2, {"'A'", "'Cross'", "'B'"}},
+    {JOY_RIGHT2, {"'B'", "'Circle'", "'A'"}},
+    {JOY_LEFT2, {"'X'", "'Square'", "'Y'"}},
+    {JOY_UP2, {"'Y'", "'Triangle'", "'X'"}},
+    {JOY_L1, {"'LB'", "'L1'", "'L'"}},
+    {JOY_R1, {"'RB'", "'R1'", "'R'"}},
+    {JOY_L2, {"'LT'", "'L2'", "'ZL'"}},
+    {JOY_R2, {"'RT'", "'R2'", "'ZR'"}},
+    {JOY_PRESS1, {"'Left Stick'", "'L3'", "'Left Stick'"}},
+    {JOY_PRESS2, {"'Right Stick'", "'R3'", "'Right Stick'"}},
+    {JOY_START, {"'Start'", "'Options'", "'+'"}},
+    {JOY_BACK, {"'Back'", "'Share'", "'-'"}},
+    {JOY_UP1, {"'D-Pad Up'", "'D-Pad Up'", "'D-Pad Up'"}},
+    {JOY_DOWN1, {"'D-Pad Down'", "'D-Pad Down'", "'D-Pad Down'"}},
+    {JOY_LEFT1, {"'D-Pad Left'", "'D-Pad Left'", "'D-Pad Left'"}},
+    {JOY_RIGHT1, {"'D-Pad Right'", "'D-Pad Right'", "'D-Pad Right'"}},
+};
+// The console versions' inline icon codes (0x0B, digit). The text renderer 0x611f70 still draws
+// them from textures/misc/stdbutton1..5 (PlayStation art: circle, cross, triangle, square,
+// select), which the PC data still ships; the PC port only swaps the codes for key names
+// (0x610260) before the text is drawn.
+static const struct { uint32_t mask; const char *icon; } kPromptIcons[] = {
+    {JOY_RIGHT2, "\x0b" "1"}, {JOY_DOWN2, "\x0b" "2"}, {JOY_UP2, "\x0b" "3"}, {JOY_LEFT2, "\x0b" "4"}, {JOY_BACK, "\x0b" "5"},
+};
+static const char *(__cdecl *oPromptName)(uint32_t);
+static const char *__cdecl hPromptName(uint32_t mask) {
+    auto ret = (uintptr_t)_ReturnAddress();
+    bool keysMenu = ret >= 0x4a7000 && ret < 0x4a8200; // the controls menu lists keys
+    if (g_cfg.padLog) {
+        static uint32_t lastMask = ~0u;
+        static int lastDev = -1;
+        if (mask != lastMask || (int)g_padActive != lastDev)
+            Log("prompt: mask %08X asked from %08X, device %s", lastMask = mask, (unsigned)ret,
+                (lastDev = g_padActive) ? "gamepad" : "keyboard/mouse");
+    }
+    if (g_padActive && !keysMenu) {
+        if (g_cfg.buttonIcons == 2 || (g_cfg.buttonIcons == 1 && PadFamily() == 1))
+            for (auto &p : kPromptIcons)
+                if (mask & p.mask) return p.icon;
+        for (auto &p : kPromptNames)
+            if (mask & p.mask) return p.name[PadFamily()];
+    }
+    return oPromptName(mask);
+}
+
+// ---- menus -------------------------------------------------------------------
+// Four menu screens at 0xa56e00, 0xe4 bytes each; current one in [0xa57190]. Per screen:
+// +0x0c root menu, +0x10 mouse cursor enabled, +0x18/+0x1c cursor position.
+// Menu: +0x40 flags (0x40000 = never uses the cursor), +0x174 first item, +0x194 selected item.
+static const uintptr_t kScreens = 0xa56e00;
+static const int kScreenSize = 0xe4;
+static const float kOffscreen = -4096.0f;
+static bool g_wantCursor[4]; // the game asked for the cursor on this screen
+static bool g_hidden[4];
+static float g_savedX[4], g_savedY[4];
+
+// Replaces 0x4b2230 "enable the cursor on the current screen".
+static void __cdecl hEnableCursor() {
+    int i = Mem<int>(0xa57190);
+    if (i < 0 || i > 3) return;
+    g_wantCursor[i] = true;
+    Mem<int>(kScreens + i * kScreenSize + 0x10) = g_padActive ? 0 : 1;
+}
+
+// 0x4b9490 clears all four screens.
+static void(__cdecl *oMenuReset)();
+static void __cdecl hMenuReset() {
+    memset(g_wantCursor, 0, sizeof g_wantCursor);
+    memset(g_hidden, 0, sizeof g_hidden);
+    oMenuReset();
+}
+
+// Some PC menus have nothing the console navigation can land on: every button carries item
+// flag 4 (+0x20), which both the navigation and the accept in 0x4ba310 skip (the level select
+// carousel is three such buttons). Those stay in cursor mode on the gamepad: the game's own
+// cursor code already moves the pointer with the left stick, and A is the click.
+static bool NeedsPointer(int i) {
+    static int frames[4];
+    uintptr_t root = Mem<uintptr_t>(kScreens + i * kScreenSize + 0x0c);
+    uintptr_t top = root ? ((uintptr_t(__cdecl *)(uintptr_t))0x4b81d0)(root) : 0; // innermost open menu
+    bool need = top && !(Mem<uint32_t>(top + 0x40) & 0x40000);
+    int n = 0;
+    for (uintptr_t it = need ? Mem<uintptr_t>(top + 0x174) : 0; it && n < 512; n++) {
+        int type = Mem<int>(it);
+        if ((type == 4 || type == 7 || type == 8) && !(Mem<uint8_t>(it + 0x20) & 4)) need = false;
+        it = Mem<uintptr_t>(it + 0x0c) ? Mem<uintptr_t>(it + 0x0c) : Mem<uintptr_t>(it + 0x04);
+    }
+    frames[i] = need && n ? frames[i] + 1 : 0;
+    return frames[i] > 20; // menus pass through this state while they open
+}
+
+static void MenuFrame() {
+    for (int i = 0; i < 4; i++) {
+        if (!g_wantCursor[i]) continue;
+        uintptr_t s = kScreens + i * kScreenSize;
+        bool hide = g_padActive && !NeedsPointer(i);
+        if (g_cfg.padLog && (Mem<int>(s + 0x10) != 0) == hide) Log("menu screen %d: pointer %s", i, hide ? "off" : "on");
+        Mem<int>(s + 0x10) = hide ? 0 : 1;
+        float &x = Mem<float>(s + 0x18), &y = Mem<float>(s + 0x1c);
+        if (hide) { // park the pointer sprite off screen; nothing reads it with the flag clear
+            if (x != kOffscreen) g_savedX[i] = x, g_savedY[i] = y;
+            x = y = kOffscreen;
+            g_hidden[i] = true;
+        } else if (g_hidden[i]) {
+            x = g_savedX[i], y = g_savedY[i];
+            g_hidden[i] = false;
+        }
+    }
+    if (!g_padActive) return;
+
+    if (g_cfg.padLog) { // every menu screen, each time the pad's buttons change
+        static uint32_t last;
+        if (g_bits != last && (last = g_bits))
+            for (int i = 0; i < 4; i++) {
+                uintptr_t s = kScreens + i * kScreenSize, root = Mem<uintptr_t>(s + 0x0c);
+                if (!root) continue;
+                uintptr_t top = ((uintptr_t(__cdecl *)(uintptr_t))0x4b81d0)(root);
+                Log("menus: screen %d%s flags %X cursor %d want %d root %08X top %08X", i, i == Mem<int>(0xa57190) ? " (current)" : "",
+                    Mem<unsigned>(s), Mem<int>(s + 0x10), (int)g_wantCursor[i], (unsigned)root, (unsigned)top);
+                if (top)
+                    Log("  top: flags %08X type %08X players %X screen %d first %08X selected %08X pressed %08X held %08X", Mem<unsigned>(top + 0x40),
+                        Mem<unsigned>(top + 0x1c), Mem<unsigned>(top + 0x3c), Mem<int>(top + 0x38), Mem<unsigned>(top + 0x174),
+                        Mem<unsigned>(top + 0x194), Mem<unsigned>(top + 0xc0), Mem<unsigned>(top + 0xc4));
+            }
+    }
+
+    // Cursor mode leaves nothing selected unless the pointer is over an item, and the console
+    // navigation needs a selection to move from: select the first item, as the game does
+    // when it opens a menu without the cursor (0x4b8340).
+    int i = Mem<int>(0xa57190);
+    if (i < 0 || i > 3 || !g_wantCursor[i] || Mem<uintptr_t>(0xa571a4)) return; // [0xa571a4]: a menu is being built
+    if (Mem<int>(kScreens + i * kScreenSize + 0x10)) return;                      // pointer menu
+    uintptr_t root = Mem<uintptr_t>(kScreens + i * kScreenSize + 0x0c);
+    if (!root) return;
+    uintptr_t top = ((uintptr_t(__cdecl *)(uintptr_t))0x4b81d0)(root); // innermost open menu
+    if (!top || (Mem<uint32_t>(top + 0x40) & 0x40000) || Mem<uintptr_t>(top + 0x194)) return;
+    // Items are walked the way 0x4b7e90 looks one up: along the row (+0x0c), then on from the
+    // row's last item (+0x04). Item flag 4 (+0x20) = cannot be selected; 0x4b7e90 only tries
+    // the rows below such an item, never the rest of its row, so pick the item here.
+    int n = 0;
+    for (uintptr_t it = Mem<uintptr_t>(top + 0x174); it && n < 512 && !Mem<uintptr_t>(top + 0x194); n++) {
+        if (!(Mem<uint8_t>(it + 0x20) & 4)) ((void(__cdecl *)(uintptr_t, uintptr_t))0x4b7e90)(top, it);
+        it = Mem<uintptr_t>(it + 0x0c) ? Mem<uintptr_t>(it + 0x0c) : Mem<uintptr_t>(it + 0x04);
+    }
+    if (g_cfg.padLog) {
+        static uintptr_t last;
+        if (last != top) {
+            Log("menu %08X: nothing was selected, now %08X after %d items", (unsigned)(last = top), Mem<unsigned>(top + 0x194), n);
+            n = 0;
+            for (uintptr_t it = Mem<uintptr_t>(top + 0x174); it && n < 40; n++) {
+                Log("  item %08X type %d flags %08X right %08X down %08X", (unsigned)it, Mem<int>(it), Mem<unsigned>(it + 0x20),
+                    Mem<unsigned>(it + 0x0c), Mem<unsigned>(it + 0x04));
+                it = Mem<uintptr_t>(it + 0x0c) ? Mem<uintptr_t>(it + 0x0c) : Mem<uintptr_t>(it + 0x04);
+            }
+        }
+    }
+}
+
+// The menu's read of the held buttons (call at 0x4b513f in 0x4b50c0).
+static uint32_t __cdecl hMenuHeld(int player) {
+    uint32_t r = ((uint32_t(__cdecl *)(int))0x53ef00)(player);
+    if (player == 0 && g_padActive) {
+        if (r & g_bits & JOY_DOWN2) r |= KEY_ENTER;
+        if (r & g_bits & JOY_RIGHT2) r |= KEY_ESCAPE;
+    }
+    return r;
+}
+
+// A menu that handled "back" swallows the Esc press for the rest of the frame (call at
+// 0x4ba7cc); swallow the pad button that stood in for it too.
+static void __cdecl hMenuConsumeBack(int player, uint32_t mask) {
+    if (player == 0 && g_padActive && (g_bits & JOY_RIGHT2)) mask |= JOY_RIGHT2;
+    ((void(__cdecl *)(int, uint32_t))0x53efa0)(player, mask);
+}
+
+// In-world screens with their own pointer (0x5d10b0) take the left mouse button as the click
+// (call at 0x5d10cc). The right stick already moves that pointer as mouse movement.
+static uint32_t __cdecl hPointerClick() {
+    uint32_t r = ((uint32_t(__cdecl *)())0x53fd00)();
+    if (!r && g_padActive && !Capturing() && (g_bits & (JOY_DOWN2 | JOY_R2))) r = KEY_ENTER;
+    return r;
+}
+
+// Front-end list screens (level select and the like: 0x4afbd0, 0x4b0820, 0x4b0da0) are not
+// menus: they read the pad's pressed bits through 0x4a1540 and move on d-pad up/down only.
+// Replaces 0x4a1540 to add the left stick as d-pad presses, with auto-repeat.
+static uint32_t g_stickPressed;
+static uint32_t __cdecl hScreenPressed(int player) {
+    int i = Mem<int>(0xa57190);
+    if (Mem<uint8_t>(kScreens + i * kScreenSize) & 1) return 0; // as the original
+    uint32_t r = ((uint32_t(__cdecl *)(int))0x53ef40)(player);
+    if (player == 0 && g_padActive) r |= g_stickPressed;
+    if (g_cfg.padLog && r) Log("screen input: player %d pressed %08X, asked from %08X", player, r, (unsigned)(uintptr_t)_ReturnAddress());
+    return r;
+}
+
+// The PDA's pages (0x5836b0) go back on Esc read straight from the pad's pressed bits (call at
+// 0x58378a), not through the menu system.
+static uint32_t __cdecl hPdaPressed(int player) {
+    uint32_t r = ((uint32_t(__cdecl *)(int))0x53ef40)(player);
+    if (g_padActive && (r & JOY_RIGHT2)) r |= KEY_ESCAPE;
+    return r;
+}
+
+// ---- lock-on target switch ---------------------------------------------------
+// While locked on, 0x5c5f30 reads the mouse movement (calls at 0x5c64a1, 0x5c64b3/0x5c64ba) and,
+// when it is faster than the config value tp_change, switches to the target in that
+// direction. Only the direction is used, so a push of the right stick stands in as one large
+// movement, once per push.
+static bool g_flick;
+static float __cdecl hFlickX() {
+    float v = ((float(__cdecl *)())0x53fd20)();
+    return g_flick ? g_st.rx * 1e4f : v;
+}
+static float __cdecl hFlickY() {
+    float v = ((float(__cdecl *)())0x53fd60)();
+    if (!g_flick) return v;
+    g_flick = false; // one switch per push, however often the game asks
+    return g_st.ry * 1e4f * (Mem<int>(0x91c890) ? -1 : 1); // the caller negates unless [0x91c890]
+}
+
+// ---- name entry --------------------------------------------------------------
+// 0x4c2470 runs the profile name box: Esc (pressed bits, call at 0x4c247e) cancels, then one
+// typed character from the WM_CHAR queue (call at 0x4c24c0): 13 accepts, 8 deletes, anything
+// else is appended. State at [0xa56d00]: +0x18 length, +0x34 text.
+// On the gamepad: d-pad up/down changes the last letter, A or right adds one, X or left
+// deletes, Start accepts, B cancels.
+static uint32_t __cdecl hNameCancel(int player) {
+    uint32_t r = ((uint32_t(__cdecl *)(int))0x4a1540)(player);
+    if (g_padActive && (r & JOY_RIGHT2)) r |= KEY_ESCAPE;
+    return r;
+}
+static char __cdecl hNameChar() {
+    char c = ((char(__cdecl *)())0x416340)();
+    static DWORD lastCall;
+    DWORD now = GetTickCount();
+    bool opening = now - lastCall > 200; // the A press that opened the box is not a letter
+    lastCall = now;
+    if (c || !g_padActive || opening) return c;
+    uint32_t pressed = ((uint32_t(__cdecl *)(int))0x53ef40)(0);
+    if (pressed & JOY_START) return '\r';
+    if (pressed & (JOY_DOWN2 | JOY_RIGHT1)) return 'A';
+    if (pressed & (JOY_LEFT2 | JOY_LEFT1)) return '\b';
+
+    // Up/down with auto-repeat.
+    static int lastStep;
+    static DWORD next;
+    int step = (g_bits & JOY_UP1) || g_st.ly < -0.5f ? 1 : (g_bits & JOY_DOWN1) || g_st.ly > 0.5f ? -1 : 0;
+    if (step != lastStep) lastStep = step, next = now + 400;
+    else if (step && (int)(now - next) >= 0) next = now + 80;
+    else return 0;
+    if (!step) return 0;
+
+    uintptr_t box = Mem<uintptr_t>(0xa56d00);
+    int len = Mem<int>(box + 0x18);
+    char *text = Mem<char *>(box + 0x34);
+    if (len <= 0) return 'A';
+    static const char kSet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
+    const int n = sizeof kSet - 1;
+    const char *at = (const char *)memchr(kSet, toupper((unsigned char)text[len - 1]), n);
+    text[len - 1] = kSet[((at ? at - kSet : 0) + step + n) % n];
+    return 0;
+}
+
+// ---- [Debug] PadLog: which game code reads the pad ---------------------------
+// Logs each distinct caller of the held (0x53ef00) and pressed (0x53ef40) accessors once
+// after every press of the bottom face button.
+static uintptr_t g_readers[256];
+static int g_readerCount;
+static void NoteReader(uintptr_t ret, const char *what, int player) {
+    if (ret < 0x400000 || ret >= 0x900000) return; // the mod's own calls
+    for (int i = 0; i < g_readerCount; i++)
+        if (g_readers[i] == ret) return;
+    if (g_readerCount == 256) return;
+    g_readers[g_readerCount++] = ret;
+    Log("reader: %s of player %d from %08X", what, player, (unsigned)ret);
+}
+static uint32_t(__cdecl *oHeld)(int);
+static uint32_t __cdecl hTraceHeld(int player) {
+    NoteReader((uintptr_t)_ReturnAddress(), "held", player);
+    return oHeld(player);
+}
+static uint32_t(__cdecl *oPressed)(int);
+static uint32_t __cdecl hTracePressed(int player) {
+    NoteReader((uintptr_t)_ReturnAddress(), "pressed", player);
+    return oPressed(player);
+}
+
+// ---- per-frame ---------------------------------------------------------------
+static bool Focused() {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+
+static float FrameSeconds() {
+    static LARGE_INTEGER freq, last;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    float dt = last.QuadPart ? (float)(now.QuadPart - last.QuadPart) / (float)freq.QuadPart : 0;
+    last = now;
+    return dt < 0.1f ? dt : 0.1f;
+}
+
+// Whole mouse counts for this frame; the fraction is carried so slow deflections still move.
+static int Counts(float perFrame, float &carry) {
+    float v = perFrame + carry;
+    int n = (int)v;
+    carry = v - n;
+    return n;
+}
+
+static void GamepadFrame() {
+    float dt = FrameSeconds();
+
+    // Keyboard and mouse as DirectInput just reported them: key[256] at 0x95aec0 (the poll
+    // files mouse wheel and buttons at 0xf0..0xf4), mouse movement at 0x95b648.
+    bool kbm = abs(Mem<int>(0x95b648)) + abs(Mem<int>(0x95b64c)) >= 3;
+    for (int k = 0; k < 256 && !kbm; k += 4) kbm = Mem<uint32_t>(0x95aec0 + k) != 0;
+
+    g_have = g_cfg.pad && Focused() && PadPoll(g_st, g_cfg.deadzone);
+    g_bits = 0;
+    if (g_have) {
+        for (auto &b : kButtons)
+            if (g_st.buttons & (1u << b.sdl)) g_bits |= b.mask;
+        if (g_st.lt > 0.3f) g_bits |= JOY_L2;
+        if (g_st.rt > 0.3f) g_bits |= JOY_R2;
+    }
+    bool padInput = g_bits || fabsf(g_st.lx) > 0.3f || fabsf(g_st.ly) > 0.3f || fabsf(g_st.rx) > 0.3f || fabsf(g_st.ry) > 0.3f;
+    bool was = g_padActive;
+    if (!g_have || kbm) g_padActive = false;
+    else if (padInput) g_padActive = true;
+
+    if (g_cfg.padLog) {
+        static uint32_t last = ~0u;
+        if (g_st.buttons != last)
+            Log("pad: sdl buttons %06X -> game bits %08X, lt %.2f rt %.2f, left %.2f,%.2f right %.2f,%.2f%s", last = g_st.buttons,
+                g_bits, g_st.lt, g_st.rt, g_st.lx, g_st.ly, g_st.rx, g_st.ry, g_have ? "" : " (no pad, or game not focused)");
+        if (was != g_padActive) Log("input device: %s", g_padActive ? "gamepad" : kbm ? "keyboard/mouse" : "none (pad lost)");
+    }
+
+    static uint32_t lastBits;
+    if (g_bits & ~lastBits & JOY_DOWN2) g_readerCount = 0;
+    lastBits = g_bits;
+
+    MenuFrame();
+    if (!g_have || Capturing()) return;
+
+    // Left stick as d-pad presses for hScreenPressed.
+    static uint32_t lastDir;
+    static DWORD nextRepeat;
+    uint32_t dir = g_st.ly < -0.5f ? JOY_UP1 : g_st.ly > 0.5f ? JOY_DOWN1 : g_st.lx < -0.5f ? JOY_LEFT1 : g_st.lx > 0.5f ? JOY_RIGHT1 : 0;
+    DWORD now = GetTickCount();
+    g_stickPressed = 0;
+    if (dir != lastDir) g_stickPressed = lastDir = dir, nextRepeat = now + 400;
+    else if (dir && (int)(now - nextRepeat) >= 0) g_stickPressed = dir, nextRepeat = now + 120;
+
+    static bool flickArmed;
+    float push = sqrtf(g_st.rx * g_st.rx + g_st.ry * g_st.ry);
+    g_flick = push > 0.9f && flickArmed;
+    if (g_flick) flickArmed = false;
+    else if (push < 0.5f) flickArmed = true;
+
+    // Right stick as mouse movement, with a squared response for fine aiming.
+    static float carryX, carryY;
+    float m = push;
+    Mem<int>(0x95b648) += Counts(g_st.rx * m * g_cfg.lookX * dt, carryX);
+    Mem<int>(0x95b64c) += Counts(g_st.ry * m * g_cfg.lookY * dt * (g_cfg.invertY ? -1 : 1), carryY);
+}
+
 static void __cdecl hPoll() {
     ((void(__cdecl *)())0x53fba0)();
     DisplayFrame();
+    GamepadFrame();
+}
+
+// The game applies its own per-axis deadzone d and rescales, v -> (|v| - d) / (1 - d).
+// Pre-compensate so the value the game ends up with is exactly v.
+static float ThroughDeadzone(float v, float d) {
+    return v == 0 ? 0 : copysignf(d + fabsf(v) * (1 - d), v);
+}
+
+static void MergeGamepad(GamePad *pad) {
+    // The game sets pad->rumble during the previous frame's logic and clears it right after
+    // this input update (0x43c378).
+    static int lastRumble;
+    if (g_cfg.rumble && g_cfg.pad && (pad->rumble || lastRumble)) PadRumble(pad->rumble / 127.0f, pad->rumble / 127.0f, 100);
+    lastRumble = pad->rumble;
+    if (!g_have) return;
+
+    pad->cur |= g_bits;
+    if (!Capturing()) { // the builder reports no edges while the controls menu waits for a key
+        pad->pressed = pad->cur & ~pad->prev;
+        pad->released = pad->prev & ~pad->cur;
+    }
+
+    // Left stick, unless the keyboard is already pushing that axis harder.
+    float x = ThroughDeadzone(g_st.lx, pad->deadzone), y = ThroughDeadzone(-g_st.ly, pad->deadzone);
+    if (fabsf(x) > fabsf(pad->axis[1])) pad->axis[1] = x;
+    if (fabsf(y) > fabsf(pad->axis[2])) pad->axis[2] = y;
+
+    if (g_cfg.padLog) {
+        static uint32_t last;
+        if (pad->cur != last)
+            Log("game pad 0: cur %08X pressed %08X released %08X", last = pad->cur, pad->pressed, pad->released);
+    }
 }
 
 // Cutscene skip. Two systems:
@@ -36,7 +501,8 @@ static void CutsceneSkip(const GamePad *pad) {
     if (cine != lastCine || vm != lastVm)
         Log("cutscene: cinematic %d (index %d) script %d", lastCine = cine, Mem<int>(0xa2beec), lastVm = vm);
 
-    const uint32_t kSkipKeys = 0x80 | 0x200 | 0x400 | 0x800; // Space, Tab, mouse buttons
+    // Space, Tab, mouse buttons; on the gamepad: bottom face button, Start, triggers.
+    const uint32_t kSkipKeys = JOY_DOWN2 | JOY_START | JOY_L2 | JOY_R2;
     if (!(pad->pressed & kSkipKeys)) return;
     if (cine) {
         Log("cutscene: skip key, card %.2f playing %d end %d", Mem<float>(0x9674b4), Mem<int>(0x9674b0) != 0, Mem<int>(0xa24880));
@@ -51,11 +517,36 @@ static void CutsceneSkip(const GamePad *pad) {
 static void __cdecl hBuildPad(GamePad *pad, int idx) {
     ((void(__cdecl *)(GamePad *, int))0x540830)(pad, idx);
     if (idx != 0) return;
+    MergeGamepad(pad);
     if (g_cfg.skipCutscenes) CutsceneSkip(pad);
 }
-
 
 void InputInit() {
     RetargetCall(0x53f8f2, 0x53fba0, hPoll);
     RetargetCall(0x53f8b2, 0x540830, hBuildPad);
+    if (!g_cfg.pad) return;
+
+    oPromptName = (decltype(oPromptName))Hook(0x53fde0, {0x8b, 0x44, 0x24, 0x04, 0x33, 0xc9}, hPromptName);
+    if (!oPromptName) oPromptName = (decltype(oPromptName))0x53fde0;
+
+    // Menus: all or nothing, the pieces depend on each other.
+    if (Check(0x4b2230, {0xa1, 0x90, 0x71, 0xa5, 0x00}) && Check(0x4b9490, {0x53, 0x55, 0x56, 0x57, 0x33, 0xc0}) &&
+        RetargetCall(0x4b513f, 0x53ef00, hMenuHeld)) {
+        oMenuReset = (decltype(oMenuReset))Hook(0x4b9490, {0x53, 0x55, 0x56, 0x57, 0x33, 0xc0}, hMenuReset);
+        JumpTo(0x4b2230, {0xa1, 0x90, 0x71, 0xa5, 0x00}, hEnableCursor);
+        RetargetCall(0x4ba7cc, 0x53efa0, hMenuConsumeBack);
+    }
+    RetargetCall(0x5d10cc, 0x53fd00, hPointerClick);
+    RetargetCall(0x58378a, 0x53ef40, hPdaPressed);
+    JumpTo(0x4a1540, {0xa1, 0x90, 0x71, 0xa5, 0x00}, hScreenPressed);
+    if (g_cfg.padLog) { // after every RetargetCall above: those check the call's original target
+        oHeld = (decltype(oHeld))Hook(0x53ef00, {0xa1, 0x04, 0x52, 0x96, 0x00}, hTraceHeld);
+        oPressed = (decltype(oPressed))Hook(0x53ef40, {0xa1, 0x04, 0x52, 0x96, 0x00}, hTracePressed);
+    }
+    if (RetargetCall(0x5c64a1, 0x53fd20, hFlickX)) {
+        RetargetCall(0x5c64b3, 0x53fd60, hFlickY);
+        RetargetCall(0x5c64ba, 0x53fd60, hFlickY);
+    }
+    RetargetCall(0x4c247e, 0x4a1540, hNameCancel);
+    RetargetCall(0x4c24c0, 0x416340, hNameChar);
 }

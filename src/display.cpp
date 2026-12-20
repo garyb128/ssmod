@@ -19,10 +19,25 @@ static int &ScreenH() { return Mem<int>(0x872504); }
 // [Display] FOV: SetCamProj(near, far, aspect, fovDegrees), vertical field of view. Scaled
 // through the tangent so the picture widens by exactly the factor at any base angle.
 static void(__cdecl *oSetCamProj)(float, float, float, float);
-static void __cdecl hSetCamProj(float zNear, float zFar, float aspect, float fov) {
+// Cutscenes keep their authored framing: cinematics (level flag 0x20000000, index 0x2d is the
+// front-end loop) and script cutscenes ([0xa0a704] = owning script).
+static float ScaleFov(float fov) {
+    if (((Mem<unsigned>(0xa2beb8) & 0x20000000) && Mem<int>(0xa2beec) != 0x2d) || Mem<int>(0xa0a704)) return fov;
     const float kHalfRad = 3.14159265f / 360;
     float f = atanf(tanf(fov * kHalfRad) * g_cfg.fov) / kHalfRad;
-    oSetCamProj(zNear, zFar, aspect, f > 1 && f < 170 ? f : fov);
+    return f > 1 && f < 170 ? f : fov;
+}
+static void __cdecl hSetCamProj(float zNear, float zFar, float aspect, float fov) {
+    oSetCamProj(zNear, zFar, aspect, ScaleFov(fov));
+}
+// The culling frustum is built separately (0x442f40(camera, planes), call at 0x44a4f6) from the
+// camera's own angle at +0x374, so it has to see the widened angle too or the level is
+// culled at the edges of the picture.
+static void __cdecl hCullFrustum(uintptr_t cam, void *planes) {
+    float &fov = Mem<float>(cam + 0x374), saved = fov;
+    fov = ScaleFov(saved);
+    ((void(__cdecl *)(uintptr_t, void *))0x442f40)(cam, planes);
+    fov = saved;
 }
 
 void DisplayFrame() {
@@ -120,7 +135,8 @@ void DisplayInit() {
     if (g_cfg.skipCutscenes) SkipCutscenes();
     if (g_cfg.skipIntro) SkipIntro();
     if (g_cfg.fov > 0 && g_cfg.fov != 1)
-        oSetCamProj = (decltype(oSetCamProj))Hook(0x4433a0, {0xa1, 0x28, 0xa6, 0xa0, 0x00}, hSetCamProj);
+        if ((oSetCamProj = (decltype(oSetCamProj))Hook(0x4433a0, {0xa1, 0x28, 0xa6, 0xa0, 0x00}, hSetCamProj)))
+            RetargetCall(0x44a4f6, 0x442f40, hCullFrustum);
     if (g_cfg.removeLetterboxing) {
         // Cinematics: the two bar quads (cdecl, the caller pops the arguments later).
         PatchBytes(0x542ffe, {0xe8, 0x2d, 0xfd, 0xec, 0xff}, {0x90, 0x90, 0x90, 0x90, 0x90});

@@ -52,12 +52,29 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - Builder 0x540830 cdecl(Pad*, idx); idx != 0 clears. Call site 0x53f8b2. Poll call site 0x53f8f2. Per frame: 0x43c35e -> 0x580450 -> 0x53f8f0.
 - Accessors: held 0x53ef00, pressed 0x53ef40, released 0x53ef70, axis 0x53f100 (per-axis deadzone rescale except ids 3, 4), consume 0x53efa0.
 - Signs: Y1+ forward, X1+ right, X2+ look right, Y2+ look up.
+- Look: third-person aim 0x5c52d0 adds axis 3/4 straight into the aim offsets (per-frame deltas, clamped by tp_clamp_*);
+  0x5c64a1 switches lock-on target on a mouse flick over `tp_change`; 0x5d10b0 is an in-world pointer (mouse getters + LMB).
 - Mouse: X2 = lX / ((opt-8)*0.5+8) * mouse_sense_factor (opt [0x87c5d0]=8; getters 0x53fd20 / 0x53fd60). X2/Y2 are
   per-frame deltas, not rates. Direct getter callers bypass the pad (0x4a09c4, 0x4b512a, 0x5c64a1, 0x5d118d), so the
   right stick is injected as mouse counts after the poll.
-- Menus: nav = CURSOR bits or |X1|,|Y1| > 0.5 (d-pad bits not tested); accept mask 0x40280; back = ESCAPE 0x20000.
+- Menus (widget system, update 0x4ba2f0 / 0x4ba310, input gather 0x4b50c0): four screens at 0xa56e00 stride 0xe4,
+  current index [0xa57190]; screen +0x0c root menu, +0x10 cursor enabled (only writer 0x4b2230; reset 0x4b9490 clears all),
+  +0x18 / +0x1c cursor position (sprite 0x197 drawn by 0x4a32c0, 0x582990, 0x57cc50). Menu +0x40 flags (0x40000 = no cursor),
+  +0x174 first item, +0x180 / +0x184 column / row, +0x194 selected item, +0xc0 pressed, +0xc4 held.
+  Input masks, table 0x921b28: up/down/left/right = CURSOR bits, accept 0x40000, back 0x20000, extras 0x10, 0x40.
+  With the cursor on, 0x4b50c0 skips the four directions and 0x4b8680 selects by hover (nothing selected off-item).
+  With it off the console path runs: directions from CURSOR bits or |X1|,|Y1| > 0.5, accept acts on +0x194;
+  0x4b7e90(menu, item) selects, 0x4b81d0(root) returns the innermost open menu.
+- Second front-end layer (per-player panes [0xa5be34], 0x4a0730): CURSOR bits or left stick with auto-repeat; its mouse flag
+  (+0x18 bit 2) has no writer.
+- Title "press start": pressed & 0x40280 (0x4a83f8).
 - Rumble: setter 0x53f270(player, int), needs [0xa2bd34]==5 and option [0x87c5cc] != 0; value at pad+0x34, reset after the poll (0x43c378). No output path.
-- Prompts: 0x53fde0(mask)->char* from table 0x95acc0; 0x53fea0(axis); 0x53f4c0(action).
+- Prompts: 0x53fde0(mask)->"'KEY'" from table 0x95acc0 (16 bytes per bit: key, name, key2, name2); 0x53fea0(axis);
+  0x53f4c0(action) looks the mask up in the player's action table (+0x24 + action*4).
+- Gamepad mod (input.cpp) [S]: SDL3 pad merged into pad 0 after the builder; right stick added to DIMOUSESTATE as counts;
+  cursor flag held at 0 while the pad is the active device (shadowed via hooks on 0x4b2230 / 0x4b9490), A/B add the
+  accept/back bits at the menu's held read (0x4b513f), prompt names from 0x53fde0 hook. Replaced functions must keep
+  ecx/edx if the original did (the exe was built with LTCG; callers of 0x4b2230 and 0x53fd00 were checked).
 
 ## Timing
 - WinMain loop 0x41a230 -> DXUT render 0x646550 -> render callback 0x417720 (state 0x8dd2f8) -> 0x43e080 -> 0x43e020
@@ -80,12 +97,22 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 ## Status (2026-12-19)
 - [V] loader, resolution override (2560x1600@240 fullscreen, 1280x720 windowed), vsync, hor+ at title/menu,
   precise timer, 240 fps at exactly 60.0 ticks/s (ini `[Debug] Stats=1` logs this).
-- [S] gamepad injection built and SDL initialises in game; no pad was connected, so buttons, sticks and rumble are untested.
+- [S] gamepad rebuilt 2026-12-20 from static analysis only (menus via the console navigation path); untested in game.
+- [S] Lock-on switch: 0x5c5f30 takes mouse x/y (calls 0x5c64a1, 0x5c64b3/0x5c64ba; y negated unless [0x91c890]), and if the length beats `tp_change` passes the unit direction to 0x5c30c0 -> 0x5c3220(target). Mod: right-stick push past 0.9 (re-arms under 0.5) returns a large value from those three calls for one frame. Untested.
+- [S] Name entry: 0x4c2470, state [0xa56d00] (+0x18 length, +0x34 text, +0x38 max, +0x20 done, +0x24 cancelled). Esc = pressed bits via 0x4a1540 (call 0x4c247e); chars from the WM_CHAR queue 0x8dc8c8 (push 0x416320, pop 0x416340, call 0x4c24c0): 13 accept, 8 delete. Mod feeds both from the pad. Untested.
+- [S] Button icons: text code 0x0B + '1'..'5' draws textures/misc/stdbutton1..5 (PS circle, cross, triangle, square, select; handles at 0xa0d4a0, loaded by 0x4ad600) in renderer 0x611f70. PC swaps the codes for key names in 0x610260 via 0x53fde0. 0x0B + 'A'..'K' (table 0x8ba3a0) has no textures on PC. P4CK paks: header magic, dir offset, dir size, names size; 16-byte entries {name offset from dir start, data offset, size, 0}; DDS inside has dwSize 128. Mod returns the codes from the prompt hook (`ButtonIcons`). Untested.
+  Earlier attempt (2026-12-19): sticks worked for the user, buttons/menus/prompts did not, at 240 fps and with menus in cursor mode.
 - Not done: UI un-stretch/scale, the 31 gate fixes, the >= 2048 px artifact, any in-level testing.
 
 ## Gotchas
-1. Ghidra (REA) needs the PE EXECUTABLE flag and found few functions; capstone on the flat image is the reliable tool.
+1. Ghidra (REA) needs the PE EXECUTABLE flag and found few functions; capstone on the flat image is the reliable tool
+   (dump everything once to a text file split at padding-aligned function starts, then grep it).
 2. CMake target must not be named `dinput8`, and its import lib must not be `dinput8.lib` (SDL links the system one).
 3. `WIN32_LEAN_AND_MEAN` drops `IUnknown`; the proxy signature uses `void*`.
 4. `python -I` hides user-site capstone; a script named `dis.py` shadows the stdlib module capstone imports.
 5. Python `open(p, 'w')` on Windows defaults to cp1252: pass `encoding='utf-8'` or a failed write truncates the file.
+- [S] FOV: culling frustum 0x442f40(camera, planes) (call 0x44a4f6) reads camera+0x374 itself, so the SetCamProj hook alone culled the level at the picture edges. Mod scales +0x374 around that call. Many other readers of +0x374 (world-to-screen helpers) still see the stock angle. Cutscenes (cinematic or script) are left unscaled. Untested.
+- [S] PDA pages: 0x5836b0 reads pad pressed bits directly: 0x300 (Back/Start) closes, 0x20000 (Esc) goes back a page (call 0x58378a). Mod adds Esc for B there. Untested.
+- [S] Menu gather 0x4b50c0: loops pads 0..3 by menu+0x3c bit mask; cursor flag is taken from screen menu+0x38, cursor position from the current screen; nine actions, masks at 0x921b28 (up, down, left, right, accept, back, 3 extras), timers at screen+0x7c, last held at screen+0x78. Front-end screens 0x4afbd0 / 0x4b0820 / 0x4b0da0 read pressed bits via 0x4a1540 (d-pad 4/8, face buttons, Esc).
+- [R] Level select is a carousel inside the menu system: buttons type 7 with item flag 4 (+0x20). Menu items: types 4/7/8 are the selectable ones (0x4b2d20); flag 4 is skipped by the pad navigation (0x4ba8e8..) and by accept (0x4baaec tests flags 5 before calling item+0x2c). Log on that screen showed selected = 0 and no reads through 0x4a1540, so the list screens 0x4afbd0/0x4b0820/0x4b0da0 are not it.
+- [S] Mod keeps cursor mode on for a menu with no pad-selectable item (pointer driven by the game's own cursor code, A = click). Untested. PadLog also traces callers of 0x53ef00 / 0x53ef40.

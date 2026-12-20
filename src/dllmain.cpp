@@ -97,6 +97,14 @@ static void LoadConfig() {
     g_cfg.skipCutscenes = I("Game", "SkipCutscenes", 1) != 0;
     g_cfg.removeLetterboxing = I("Game", "RemoveLetterboxing", 1) != 0;
     g_cfg.skipIntro = I("Game", "SkipIntro", 1) != 0;
+    g_cfg.pad = I("Gamepad", "Enabled", 1) != 0;
+    g_cfg.invertY = I("Gamepad", "InvertY", 0) != 0;
+    g_cfg.rumble = I("Gamepad", "Rumble", 1) != 0;
+    g_cfg.buttonIcons = I("Gamepad", "ButtonIcons", 1);
+    g_cfg.deadzone = F("Gamepad", "Deadzone", "0.15");
+    g_cfg.lookX = F("Gamepad", "LookSpeedX", "1400");
+    g_cfg.lookY = F("Gamepad", "LookSpeedY", "900");
+    g_cfg.padLog = I("Debug", "PadLog", 0) != 0;
 }
 
 // ---- startup trigger ---------------------------------------------------------
