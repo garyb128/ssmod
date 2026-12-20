@@ -41,6 +41,7 @@ void *Hook(uintptr_t addr, std::initializer_list<uint8_t> expect, void *fn);
 template <class T> T &Mem(uintptr_t addr) { return *(T *)addr; }
 
 // ---- modules -----------------------------------------------------------------
+bool PadActive(); // the gamepad gave the most recent input
 void DisplayInit();
 void DisplayFrame();
 void InputInit();

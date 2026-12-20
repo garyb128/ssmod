@@ -172,3 +172,13 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - Fixed cameras are also framed for 4:3; the widescreen fix adds width, which showed past the
   room at the sides. On widescreen they are zoomed by (4/3)/(W/H) through the same hook, so
   the sides match the 4:3 framing and the top and bottom are cropped.
+
+## Title screen prompt
+
+- Front-end overlay 0x4a3580, state [0xa5bc88] == 1: "Press SPACE key" (text table +0x62bc),
+  font 0x18 (0x610590), centred and 80% down the view ([0xa0a628] +0xc, +0x20), drawn by
+  0x613130(x, y, text, colour, alpha) at 0x4a36f4. Fixed pixel size, so tiny at high
+  resolution. The update 0x4a8320 leaves the state on pressed & 0x40280 (Enter, Start, cross).
+- Mod runs that draw in the virtual screen and, with the pad in use, shows "Press START"
+  (text table +0x598, the console line). A connected pad now counts as the device in use
+  until the first key press, so the title shows it from the start.

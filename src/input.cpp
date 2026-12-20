@@ -73,6 +73,7 @@ static bool g_have;       // a gamepad is connected and the game has focus
 static uint32_t g_bits;   // game button bits the gamepad holds this frame
 static bool g_padActive;  // the gamepad, not keyboard or mouse, gave the most recent input
 
+bool PadActive() { return g_padActive; }
 static bool Capturing() { return Mem<int>(0x95ba5c) != 0; } // controls menu is waiting for a key
 
 // ---- on-screen prompts -------------------------------------------------------
@@ -532,8 +533,10 @@ static void GamepadFrame() {
     }
     bool padInput = g_bits || fabsf(g_st.lx) > 0.3f || fabsf(g_st.ly) > 0.3f || fabsf(g_st.rx) > 0.3f || fabsf(g_st.ry) > 0.3f;
     bool was = g_padActive;
+    static bool everKbm; // until a key is pressed, a connected pad is taken as the device in use
+    everKbm |= kbm;
     if (!g_have || kbm) g_padActive = false;
-    else if (padInput) g_padActive = true;
+    else if (padInput || !everKbm) g_padActive = true;
 
     if (g_cfg.padLog) {
         static uint32_t last = ~0u;

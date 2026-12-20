@@ -260,12 +260,31 @@ static __declspec(naked) void hEnd() {
     }
 }
 
+// Title screen prompt ("Press SPACE key", text table +0x62bc), drawn by 0x4a3580 straight to
+// the screen in a fixed-pixel font: centred, 80% down the view, through 0x613130(x, y, text,
+// colour, alpha) at 0x4a36f4. Drawn in the virtual screen instead, and with the pad in use
+// it shows the console line "Press START" (+0x598); the screen takes Start, A or Enter.
+static bool g_vsReady;
+static void __cdecl hTitlePrompt(float x, float y, const char *text, unsigned colour, int alpha) {
+    auto table = Mem<uintptr_t>(0x90a338);
+    if (PadActive() && table) text = Mem<const char *>(table + 0x598);
+    if (g_vsReady) VsEnter(0);
+    if (int *view = Mem<int *>(0xa0a628)) {
+        x = (view[3] - ((float(__cdecl *)(const char *))0x611940)(text)) * 0.5f;
+        y = (view[8] - ((float(__cdecl *)(const char *))0x6119a0)(text)) * 0.8f;
+    }
+    ((void(__cdecl *)(float, float, const char *, unsigned, int))0x613130)(x, y, text, colour, alpha);
+    if (g_vsReady) VsLeave();
+}
+
 void UiInit() {
+    RetargetCall(0x4a36f4, 0x613130, hTitlePrompt);
     if (!g_cfg.uiScale && !g_cfg.uiStats) return;
     oEnd = Hook(0x40e100, {0xa1, 0xa4, 0xaf, 0x8d, 0x00}, hEnd);
     if (!oEnd || !RetargetCall(0x40de69, 0x40ca00, hLock) || !g_cfg.uiScale) return;
     oScissor = Hook(0x40d3a0, {0x8b, 0x4c, 0x24, 0x0c, 0x8b, 0x44, 0x24, 0x10}, hScissor);
     if (!oScissor) return;
+    g_vsReady = true;
     oHud = (void *)0x638200, oHudExtra = (void *)0x61e860, oSubtitles = (void *)0x542d80;
     RetargetCall(0x545011, 0x638200, hHud);
     RetargetCall(0x545016, 0x61e860, hHudExtra);
