@@ -335,3 +335,8 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - User screenshot (briefing cutscene): dark band across the table. Suspect: hidden actors with
   no shown frame soon were still posed/shadowed. Look-ahead cut to 2 s; with no shown frame in
   that time the update is skipped and +0x8f cleared. Untested; may be a stock shadow.
+
+## Right stick aim
+- User: aiming with the right stick is twitchy. Added [Gamepad] AimSpeed (0.4): stick look is
+  scaled by it in first person (camera type 0) or while 0x5c5f30 (lock-on, calls hFlickX) ran
+  since the last frame. Untested; which aim mode the user means is a guess.

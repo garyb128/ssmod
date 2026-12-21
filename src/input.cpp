@@ -445,8 +445,10 @@ static void __cdecl hSoundMenu(uintptr_t menu) {
 // direction. Only the direction is used, so a push of the right stick stands in as one large
 // movement, once per push.
 static bool g_flick;
+static bool g_lockedOn; // 0x5c5f30 ran since the last frame
 static float __cdecl hFlickX() {
     float v = ((float(__cdecl *)())0x53fd20)();
+    g_lockedOn = true;
     return g_flick ? g_st.rx * 1e4f : v;
 }
 static float __cdecl hFlickY() {
@@ -604,7 +606,11 @@ static void GamepadFrame() {
 
     // Right stick as mouse movement, with a squared response for fine aiming.
     static float carryX, carryY;
-    float m = push;
+    // Aiming (first person, camera type 0, or locked on to a target) is slowed: the game turns
+    // the same mouse movement into far more aim than camera movement.
+    uintptr_t cam = Mem<uintptr_t>(0xa7bb94);
+    float m = push * (g_lockedOn || (cam && Mem<int>(cam + 0x218) == 0) ? g_cfg.aimSpeed : 1);
+    g_lockedOn = false;
     Mem<int>(0x95b648) += Counts(g_st.rx * m * g_cfg.lookX * dt, carryX);
     Mem<int>(0x95b64c) += Counts(g_st.ry * m * g_cfg.lookY * dt * (g_cfg.invertY ? -1 : 1), carryY);
 }

@@ -106,6 +106,7 @@ static void LoadConfig() {
     g_cfg.deadzone = F("Gamepad", "Deadzone", "0.15");
     g_cfg.lookX = F("Gamepad", "LookSpeedX", "1400");
     g_cfg.lookY = F("Gamepad", "LookSpeedY", "900");
+    g_cfg.aimSpeed = F("Gamepad", "AimSpeed", "0.4");
     g_cfg.padLog = I("Debug", "PadLog", 0) != 0;
 }
 

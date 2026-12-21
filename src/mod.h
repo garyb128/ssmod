@@ -20,7 +20,7 @@ struct Config {
     bool uiStats;  // log 2D batch statistics per call site
     bool pad, invertY, rumble, padLog; // gamepad on/off, inverted look, vibration, [Debug] PadLog
     int buttonIcons;                   // 0 names, 1 icons for the pad in use, 2 PlayStation icons always
-    float deadzone, lookX, lookY;      // stick deadzone 0..1; look speed in mouse counts per second
+    float deadzone, lookX, lookY, aimSpeed;      // stick deadzone 0..1; look speed in mouse counts per second
 };
 extern Config g_cfg;
 
