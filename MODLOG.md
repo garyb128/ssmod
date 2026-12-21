@@ -320,3 +320,18 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - User confirmed fixed with `hActorUpdate` + the two track-test nops. Fourth capture: bones
   full scale while hidden, so why hidden-frame poses give no shadow is still unknown; posing
   from the next shown frame works. `ShadowLog` removed.
+
+## Audio: quiet voices
+- Volume: sliders 0..16 (music 0x87c5c0, sound 0x87c5c4, speech 0x87c5c8; defaults 6/8/10),
+  gain = n/16, dB = 2000*log10 (0x64ce40). 0x60dea0(isSpeech) picks sound or speech. Samples
+  flagged 0x4000 are speech. Gain is capped at 1, nothing can be boosted.
+- Streams: mixer 0x60c880; a stream with index >= 4 (0x60bf40; cutscene tracks) is scaled by
+  0x60dea0(0) = Sound volume, also in the cinematic fade (0x585499). So cutscene dialogue
+  ignores the Speech slider. Both calls retargeted to return the speech level. Untested.
+- User: the quiet voices are in game, not cutscenes. Samples: gain = slider * two per-sound
+  factors * 0x60e850 = clamp(1 - dist/range) (listener 0x5b1900(i)+0x28c, nearest). 3D buffers
+  (mono, DSBCAPS_CTRL3D) get min distance 100 / max 101, so DirectSound only pans. Speech
+  samples now fade as 1 - (dist/range)^2 (`hFalloff`). Untested. Stream change kept.
+- User screenshot (briefing cutscene): dark band across the table. Suspect: hidden actors with
+  no shown frame soon were still posed/shadowed. Look-ahead cut to 2 s; with no shown frame in
+  that time the update is skipped and +0x8f cleared. Untested; may be a stock shadow.

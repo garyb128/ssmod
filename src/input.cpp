@@ -410,6 +410,25 @@ static uint32_t __cdecl hPdaPressed(int player) {
 // the step bits 0x10 (left) / 0x20 (right) in pane [0xa5be34] + 0x18. Those bits come from
 // 0x4a0730, which only the front end calls, so in the PDA nothing but a mouse click changes a
 // row. Pad left/right is given as a step when the game has not made one itself.
+// Streamed speech (cutscene sound tracks, stream index >= 4, 0x60bf40) takes its level from the
+// Sound volume setting (0x60dea0(0)), so cutscene dialogue ignores the Speech slider and sits
+// at the level of the effects. It follows Speech volume instead (0x60dea0(1)).
+static float __cdecl hStreamVolume(int) { return ((float(__cdecl *)(int))0x60dea0)(1); }
+
+// Positioned sounds fade linearly with distance from the listener, 1 - distance / range
+// (0x60e850), speech included, so a voice a few metres away is already well below the other
+// sounds. For speech samples (flag 0x4000, tested just before in both callers) the fade is
+// 1 - (distance / range)^2: full level close by, silent at the same range.
+static bool g_speechSample;
+static float __cdecl hSampleVolume(int speech) {
+    g_speechSample = speech != 0;
+    return ((float(__cdecl *)(int))0x60dea0)(speech);
+}
+static float __cdecl hFalloff(int source, int positioned, float *pos, float *a, float *b, float range) {
+    float f = ((float(__cdecl *)(int, int, float *, float *, float *, float))0x60e850)(source, positioned, pos, a, b, range);
+    return g_speechSample ? 1 - (1 - f) * (1 - f) : f;
+}
+
 static void __cdecl hSoundMenu(uintptr_t menu) {
     if (!((int(__cdecl *)(uintptr_t))0x4b6180)(menu) || Mem<int>(0x91c8b0)) return; // as the original
     uintptr_t pane = Mem<uintptr_t>(0xa5be34);
@@ -700,6 +719,11 @@ void InputInit() {
     RetargetCall(0x58378a, 0x53ef40, hPdaPressed);
     if (Mem<uintptr_t>(0x87c764) == 0x4a9840) Set<uintptr_t>(0x87c764, (uintptr_t)hSoundMenu);
     if (Mem<uintptr_t>(0x87c834) == 0x4ab7c0) Set<uintptr_t>(0x87c834, (uintptr_t)hSoundMenu);
+    if (Check(0x60eb42, {0xe8}) && Check(0x60ece6, {0xe8}) && Check(0x60eb73, {0xe8}) && Check(0x60ee2d, {0xe8})) {
+        RetargetCall(0x60eb42, 0x60dea0, hSampleVolume), RetargetCall(0x60ece6, 0x60dea0, hSampleVolume);
+        RetargetCall(0x60eb73, 0x60e850, hFalloff), RetargetCall(0x60ee2d, 0x60e850, hFalloff);
+    }
+    if (Check(0x585499, {0xe8}) && RetargetCall(0x60c98b, 0x60dea0, hStreamVolume)) RetargetCall(0x585499, 0x60dea0, hStreamVolume);
     JumpTo(0x4a1540, {0xa1, 0x90, 0x71, 0xa5, 0x00}, hScreenPressed);
     if (g_cfg.padLog) { // after every RetargetCall above: those check the call's original target
         oHeld = (decltype(oHeld))Hook(0x53ef00, {0xa1, 0x04, 0x52, 0x96, 0x00}, hTraceHeld);

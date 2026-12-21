@@ -228,37 +228,44 @@ static void HookDevice() {
 // posed (0x585e70) nor has its shadow map rendered (0x585b50), so its shadow pops onto walls
 // already in view when it is switched on just before it enters the picture. Both tests are
 // removed, and while an actor is hidden its update runs at the time of its next shown frame
-// (up to ten seconds ahead): the pose and shadow key of hidden frames are not usable, the
+// (up to two seconds ahead; an actor with none that soon is left alone, shadow off, as the
+// game had it: further ahead its shadow shows in shots it has no part in): the pose and shadow key of hidden frames are not usable, the
 // shadow stays missing with them. The actor itself is still drawn only when shown.
 static float g_actorTime;
 static uintptr_t g_actorTable;
-static void __cdecl ActorTimeEnter(uintptr_t table, int idx) {
+static int __cdecl ActorTimeEnter(uintptr_t table, int idx, uintptr_t actor) {
     auto shown = (int(__cdecl *)(uintptr_t, int))0x584480;
     float &t = Mem<float>(table + 8);
     g_actorTable = table, g_actorTime = t;
-    if (shown(table, idx)) return;
+    if (shown(table, idx)) return 1;
     float end = Mem<float>(table + 0x30 + idx * 0x28 + 4), step = 1 / Mem<float>(0x7ccdf4);
-    for (int n = 1; n <= 600; n++) {
+    for (int n = 1; n <= 120; n++) {
         t = g_actorTime + n * step;
         if (t > end) break;
-        if (shown(table, idx)) return;
+        if (shown(table, idx)) return 1;
     }
     t = g_actorTime;
+    Mem<uint8_t>(actor + 0x8f) = 0;
+    return 0;
 }
 static void __cdecl ActorTimeLeave() { Mem<float>(g_actorTable + 8) = g_actorTime; }
 static void *const oActorUpdate = (void *)0x585e70; // eax = actor, ebx = table, edi = index
 __declspec(naked) static void hActorUpdate() {
     __asm {
         pushad
+        push eax
         push edi
         push ebx
         call ActorTimeEnter
-        add esp, 8
+        add esp, 12
+        test eax, eax
         popad
+        jz skip
         call oActorUpdate
         pushad
         call ActorTimeLeave
         popad
+    skip:
         ret
     }
 }
