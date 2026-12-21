@@ -45,7 +45,6 @@ template <class T> T &Mem(uintptr_t addr) { return *(T *)addr; }
 // ---- modules -----------------------------------------------------------------
 bool PadActive(); // the gamepad gave the most recent input
 void DisplayInit();
-void TexturesInit(); // loose replacement textures
 void DisplayFrame();
 void InputInit();
 void UiInit();

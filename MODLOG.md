@@ -340,3 +340,8 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - User: aiming with the right stick is twitchy. Added [Gamepad] AimSpeed (0.4): stick look is
   scaled by it in first person (camera type 0) or while 0x5c5f30 (lock-on, calls hFlickX) ran
   since the last frame. Untested; which aim mode the user means is a guess.
+
+## HD textures dropped
+
+- User dropped the HD font/HUD/menu work: texture loader (src/textures.cpp), extract and
+  upscale tools removed. Earlier sections about them are history only.
