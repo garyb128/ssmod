@@ -220,3 +220,103 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   SetDepthStencilSurface 39) bind a spare non-multisampled depth buffer, cleared, whenever
   the target is a plain texture, and the game's buffer when it is the back buffer. Effects
   drawn into textures therefore no longer see the scene's depth. Untested.
+
+## Pak files and UI textures
+
+- pak\*.pak are "P4CK": header = magic, directory offset, directory size, names size;
+  16-byte entries = name offset (from directory start), file offset, size, 0. 15083 files.
+- UI/HUD art is textures/misc/*.dds (508 files, mostly in storymem\l_52_stm.pak and
+  arcade\l_101m.pak): DXT1/DXT3/RGB32, 16 to 128 px, stored upside down, standard DDS
+  apart from header size 128 and empty flags. HUD: hud*, inv_*, ammo_*, g2health*,
+  g2stamina/telekinesis icons, g2guntarget*, g2sniper*, crosshair_*, digital0-9, bud_*,
+  psiinner/outer, pda/*. tools/extract_textures.py writes them all to PNG.
+- Loading: resources name ".raw", changed to ".dds" in 0x49f900. By name 0x413a60, by id
+  0x413b70 ("textures/%06x.dds"); both: size 0x49ddf0(name), in-memory pointer
+  0x49dd70(name) or read 0x49e4e0(name, buf, size), then 0x4133b0 (size in ebx) calls
+  D3DXCreateTextureFromFileInMemoryEx 0x6a845d at 0x4133f5 and stores the reported image
+  size in the texture table (+0x18, +0x1a).
+- Mod (textures.cpp): with a folder ssmod_textures\ next to the exe, the size queries record
+  the name and the D3DX call loads ssmod_textures\<name minus "textures/">.dds or .png
+  instead, reporting the original's size. Untested.
+- HUD/UI art pass: tools/upscale_hud.py runs ComfyUI's 4x-PBRify_UpscalerV4 model (through
+  ComfyUI's Python with spandrel, no server) over 192 HUD/UI textures, colour and alpha
+  separately, soft glows resized smoothly instead, output to <game>\ssmod_textures\misc.
+  VectorCraft's image trace (vectorcraft-cli run, imageTrace.makeAndExpand) was tried for the
+  line art and rejected: on 16-128 px sources it follows the pixel staircase. Untested in game.
+
+## Widescreen cutscenes, near plane, PDA volume (untested)
+
+- User report at 3840x2160, AA 8x, FOV 1.0, bars removed: characters and objects pop in at the
+  sides in cutscenes, some things see-through in cutscenes, level still see-through in play.
+- Cutscenes (cinematic flag or script owner set) now take the fixed-camera zoom
+  (4/3)/(W/H) when RemoveLetterboxing is on: the stock bars are 60 of 480 lines each, so the
+  authored picture is 16:9 inside the 4:3 frame and the zoom shows exactly that on 16:9.
+  Types other than 13/14/15/0/3 (24, 17, 19, 23 seen) keep the last camera's framing.
+- Near plane is one global, float 0x875ed0 = 0.15 (far 0x875ed4 = 1800), read by the
+  SetCamProj callers, the culling frustum and the two layer projections. Written each frame as
+  0.15 / (horizontal widening), so the near plane's corners stay where they are at 4:3.
+- PDA sound page: page table entry 0x8aaa60 {.., build 0x5826c0, update 0x5824d0, 0, draw};
+  rows id 0x10 music on/off, 0x11 music, 0x12 sound on/off, 0x13 sound, 0x14 speech
+  (ints 0x87c5c0/c4/c8, 0..16; drawn by 0x582500). 0x4a0730(player) turns held CURSOR bits or
+  |X1| > 0.5 into repeat steps (bits 4/8/0x10/0x20 of pane [0xa5be34]+0x18, counters at
+  0x87bfe0), 0x4a54e0(menu) applies left/right to the selected row. Nothing found statically
+  that stops the pad, so the hook on the table entry logs each pad step and applies it through
+  0x4a54e0 when the game did not.
+- Not addressed: cutscene see-through could also be the spare depth buffer used with
+  multisampling (cleared at every switch to a texture target). Test with AntiAliasing=0.
+
+## PDA volume (real cause), level caption scale (untested)
+
+- Previous PDA hook was on the wrong page (0x8aaa60 / 0x5824d0, never reached; no log lines).
+  The PDA options page is 0x8aa960 (build 0x582a60, update 0x582c20 -> menu 0x4ba2f0), menu
+  descriptor 0x87c830 with update 0x4ab7c0 (twin 0x4a9840 in descriptor slot 0x87c764).
+  Both call 0x4a54e0, but the step bits it reads come from 0x4a0730, called only by the front
+  end. `hSoundMenu` replaces both slots and feeds pad left/right as a step.
+- Level caption (place/date, bottom left) is 0x5443b0, tail-jumped from 0x546168 and
+  0x54634c; now run in the virtual screen like the subtitles.
+- Shadows: casters in play come from 0x4f7280 (visible characters via 0x5f0ec0, nearest N);
+  in cinematics from 0x585c90, a per-cutscene list with authored on/off times. Not changed.
+
+## Cutscene shadow pop-in (untested)
+
+- Cinematic actors: table [0x9674b0], entries 0x28 bytes from +0x30 {start, end, ..., track +0x10,
+  obj +0x14, actor +0x18}. Drawn by 0x585960 inside [start, end] when the visibility track
+  (0x584480, frame ranges) shows them. Shadow casters picked by 0x585c90 (window only), shadow
+  maps rendered by 0x585b50 (window and track).
+- Patch 0x585bb0 (je after the track test in 0x585b50) to nops: shadow no longer waits for the
+  track. Risk: shadow of an actor hidden mid-frame on purpose.
+- 0x585bb0 alone did nothing. The actor update 0x585e70 (from 0x585ee0) tests the same track:
+  hidden means no pose update (0x584810) and no queued shadow draw (0x6164c0 with 0x5857e0).
+  Also patched: 0x585e7f je -> nops.
+- Both track patches (0x585bb0, 0x585e7f) did not stop the pop-in: removed. Added `ShadowLog`
+  (display.cpp) to log caster-count changes during cutscenes; remove once the cause is known.
+- Log result: caster count (0x944640) stays 0 through cinematic 6, so cinematic actors do not
+  use the caster list. Their shadow comes from track channel 1 in 0x584810 (per-frame samples
+  via 0x434aa0: dir xyz, strength; alpha = strength * 128 into shadow +0xfa, actor +0x8f = on
+  only if > 0). `ShadowLog` removed; `hShadowKey` at 0x5849c8 keeps the shadow on frames keyed
+  to zero (logs "shadow kept", 40 lines).
+- `hShadowKey` never fired in cinematic 6 (no "shadow kept" lines over ~21 s) and the pop-in
+  remained: the popping shadow is not a cinematic actor shadow either. Hook removed. Open:
+  need a before/after screenshot to identify what is drawn (static decal layer? prop?).
+- Clip from the user (cinematic 6, pan to the woman in the cell): her shadow appears on the
+  wall right of the window about 0.5 s before she enters the frame; that wall was already in
+  view. Added `ShadowLog` (per-actor window / track / on / alpha / receiver rooms, on change).
+- Log: the woman (actor 4) is in window from the start but `shown 0 on 0` until t=14.32, when
+  shown and on flip together; the cell shot starts at 13.52. Earlier attempts each removed
+  only part: track tests alone (key still 0 while hidden?) or the key alone (actor not posed).
+  Now all three together: 0x585e7f, 0x585bb0 nopped, `hShadowKey` at 0x5849c8 looks up to 300
+  frames ahead for the actor's next key with a shadow. `ShadowLog` removed. Untested.
+- Live read of game memory (scratch watch.py, ReadProcessMemory while the user plays): with
+  the three patches the woman's actor/shadow state is constant from t=0 (on 1, alpha 32, room
+  146, same bbox), receivers = room object 01366060 only. Nothing recorded flips at 14.32, yet
+  the user still sees a pop. Next suspect: receiver traversal 0x4f7980 skips mesh nodes whose
+  group (node+0x50) is not in instance+0x34 (drawn groups). Patched 0x4f79b7 je -> nops.
+  Untested. `ShadowLog` still in.
+- Third capture: instance+0x34 groups mask constant (0xE001) across the pop, pop still there:
+  0x4f79b7 patch removed. `hShadowKey` removed too.
+- Working theory (unproven): pose data of hidden frames is unusable (e.g. scaled to nothing),
+  so the shadow map is empty until the first shown frame. `hActorUpdate` (call at 0x585f4a)
+  runs a hidden actor's update at the time of its next shown frame. Untested.
+- User confirmed fixed with `hActorUpdate` + the two track-test nops. Fourth capture: bones
+  full scale while hidden, so why hidden-frame poses give no shadow is still unknown; posing
+  from the next shown frame works. `ShadowLog` removed.

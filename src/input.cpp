@@ -72,6 +72,7 @@ static PadState g_st;
 static bool g_have;       // a gamepad is connected and the game has focus
 static uint32_t g_bits;   // game button bits the gamepad holds this frame
 static bool g_padActive;  // the gamepad, not keyboard or mouse, gave the most recent input
+static uint32_t g_stickPressed; // left stick as d-pad presses, with auto-repeat
 
 bool PadActive() { return g_padActive; }
 static bool Capturing() { return Mem<int>(0x95ba5c) != 0; } // controls menu is waiting for a key
@@ -387,7 +388,6 @@ static uint32_t __cdecl hPointerClick() {
 // Front-end list screens (level select and the like: 0x4afbd0, 0x4b0820, 0x4b0da0) are not
 // menus: they read the pad's pressed bits through 0x4a1540 and move on d-pad up/down only.
 // Replaces 0x4a1540 to add the left stick as d-pad presses, with auto-repeat.
-static uint32_t g_stickPressed;
 static uint32_t __cdecl hScreenPressed(int player) {
     int i = Mem<int>(0xa57190);
     if (Mem<uint8_t>(kScreens + i * kScreenSize) & 1) return 0; // as the original
@@ -403,6 +403,21 @@ static uint32_t __cdecl hPdaPressed(int player) {
     uint32_t r = ((uint32_t(__cdecl *)(int))0x53ef40)(player);
     if (g_padActive && (r & JOY_RIGHT2)) r |= KEY_ESCAPE;
     return r;
+}
+
+// Sound options menu (descriptors 0x87c760 and 0x87c830; update slots hold 0x4a9840 and
+// 0x4ab7c0, the same code): the update runs 0x4a54e0(menu), which changes the selected row on
+// the step bits 0x10 (left) / 0x20 (right) in pane [0xa5be34] + 0x18. Those bits come from
+// 0x4a0730, which only the front end calls, so in the PDA nothing but a mouse click changes a
+// row. Pad left/right is given as a step when the game has not made one itself.
+static void __cdecl hSoundMenu(uintptr_t menu) {
+    if (!((int(__cdecl *)(uintptr_t))0x4b6180)(menu) || Mem<int>(0x91c8b0)) return; // as the original
+    uintptr_t pane = Mem<uintptr_t>(0xa5be34);
+    uint32_t dir = g_padActive ? (g_stickPressed | ((uint32_t(__cdecl *)(int))0x53ef40)(0)) & (JOY_LEFT1 | JOY_RIGHT1) : 0;
+    bool step = pane && dir && !(Mem<uint32_t>(pane + 0x18) & 0x30);
+    if (step) Mem<uint32_t>(pane + 0x18) |= dir & JOY_LEFT1 ? 0x10 : 0x20;
+    ((void(__cdecl *)(uintptr_t))0x4a54e0)(menu);
+    if (step) Mem<uint32_t>(pane + 0x18) &= ~0x30u;
 }
 
 // ---- lock-on target switch ---------------------------------------------------
@@ -683,6 +698,8 @@ void InputInit() {
     }
     RetargetCall(0x5d10cc, 0x53fd00, hPointerClick);
     RetargetCall(0x58378a, 0x53ef40, hPdaPressed);
+    if (Mem<uintptr_t>(0x87c764) == 0x4a9840) Set<uintptr_t>(0x87c764, (uintptr_t)hSoundMenu);
+    if (Mem<uintptr_t>(0x87c834) == 0x4ab7c0) Set<uintptr_t>(0x87c834, (uintptr_t)hSoundMenu);
     JumpTo(0x4a1540, {0xa1, 0x90, 0x71, 0xa5, 0x00}, hScreenPressed);
     if (g_cfg.padLog) { // after every RetargetCall above: those check the call's original target
         oHeld = (decltype(oHeld))Hook(0x53ef00, {0xa1, 0x04, 0x52, 0x96, 0x00}, hTraceHeld);

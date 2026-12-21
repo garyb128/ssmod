@@ -122,6 +122,7 @@ static void TryPatch() {
     DisplayInit();
     InputInit();
     UiInit();
+    TexturesInit();
 }
 
 static BOOL(WINAPI *oGetVersionExA)(LPOSVERSIONINFOA);

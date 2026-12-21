@@ -172,6 +172,7 @@ REAL(hBlurB, 0x4d3060)
 VIRTUAL(hHud, oHud)             // 0x638200 HUD root
 VIRTUAL(hHudExtra, oHudExtra)   // 0x61e860 corner indicator
 VIRTUAL(hSubtitles, oSubtitles) // 0x542d80 subtitles and letterbox text
+VIRTUAL(hCaption, oCaption)     // 0x5443b0 level caption (place and date, bottom left)
 // In-level pause menu. Its update (0x57c7e0) hands the menu system a pixel rectangle taken
 // from the real view, then the menu update lays out, moves the cursor and hit-tests in that
 // rectangle, and the draw uses the cached layout. Give it the virtual rectangle and run
@@ -289,6 +290,9 @@ void UiInit() {
     RetargetCall(0x545011, 0x638200, hHud);
     RetargetCall(0x545016, 0x61e860, hHudExtra);
     RetargetCall(0x546163, 0x542d80, hSubtitles);
+    oCaption = (void *)0x5443b0; // tail-jumped to after the subtitles
+    JumpTo(0x546168, {0xe9, 0x43, 0xe2, 0xff, 0xff}, hCaption);
+    JumpTo(0x54634c, {0xe9, 0x5f, 0xe0, 0xff, 0xff}, hCaption);
     oMenuUpdate = (void *)0x4ba2f0, oMenuDraw = (void *)0x4b7e10, oMenuCursor = (void *)0x57cc50;
     if (Check(0x57c934, {0xe8, 0xc7, 0x58, 0xf3, 0xff}) && Check(0x57c958, {0xe8, 0xe3, 0x9a, 0xf3, 0xff}) &&
         Check(0x57ca10, {0xe8, 0xdb, 0xd8, 0xf3, 0xff}) && Check(0x57ce2a, {0xe8, 0xe1, 0xaf, 0xf3, 0xff}) &&

@@ -2,6 +2,7 @@
 #include "mod.h"
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <d3d9.h>
 
 // The game derives its projection aspect as (H * 1/3) / (W * 1/4) and then multiplies by
@@ -20,33 +21,38 @@ static int &ScreenH() { return Mem<int>(0x872504); }
 // [Display] FOV: SetCamProj(near, far, aspect, fovDegrees), vertical field of view. Scaled
 // through the tangent so the picture widens by exactly the factor at any base angle.
 static void(__cdecl *oSetCamProj)(float, float, float, float);
-// Cutscenes keep their authored framing: cinematics (level flag 0x20000000, index 0x2d is the
-// front-end loop) and script cutscenes ([0xa0a704] = owning script).
-// Only the cameras the player steers are widened. The fixed room cameras sit outside the
-// walls and are framed so the picture stays inside the room; a wider view shows past it.
+// Cutscenes: cinematics (level flag 0x20000000, index 0x2d is the front-end loop) and script
+// cutscenes ([0xa0a704] = owning script).
 // Camera type at camera+0x218 (from the level's camera object), as logged in play:
 // 14 fixed room camera, 15 dynamic camera, 0 first person, 24 the stick-steered psi camera
 // (0x5a88b0), which keeps the framing of the camera it was entered from; 16 cinematic,
 // 27 script cutscene, 3 front end. 13 is handled with 14 and 15 by the game and not seen yet.
-// Returns 1 for a camera the player steers, 0 for a fixed room camera, -1 for anything else.
-static int CameraKind() {
+// Factor on the tangent of the view angle for the camera in use.
+//  - Cameras the player steers (15, 0) take the FOV setting; other types (24, 17, 19, 23...)
+//    keep the framing of the camera they were entered from.
+//  - Fixed room cameras (13, 14) are framed for 4:3, and the widescreen fix adds width, which
+//    shows past the room at the sides. They are zoomed in until the sides match the 4:3
+//    framing; the top and bottom are cropped.
+//  - Cutscenes are staged for the 4:3 frame too: characters wait and pop in just outside it,
+//    and things close to the camera are cut by the near plane there. They were letterboxed
+//    to 16:9 inside that frame, so with the bars removed the same zoom shows exactly the
+//    authored picture on a 16:9 screen. With the bars kept they are left alone.
+static float FovK() {
     static bool free;
     auto cam = Mem<uintptr_t>(0xa7bb94);
-    if (!cam) return -1;
+    if (!cam) return 1;
+    float zoom = g_cfg.widescreen && ScreenW() * 3 > ScreenH() * 4 ? ScreenH() * 4.0f / (ScreenW() * 3.0f) : 1;
+    if (((Mem<unsigned>(0xa2beb8) & 0x20000000) && Mem<int>(0xa2beec) != 0x2d) || Mem<int>(0xa0a704))
+        return g_cfg.removeLetterboxing ? zoom : 1;
     int type = Mem<int>(cam + 0x218);
+    if (type == 3) return 1;
     if (type == 13 || type == 14) free = false;
     else if (type == 15 || type == 0) free = true;
-    else if (type != 24) return -1;
-    return free;
+    if (free) return g_cfg.fov > 0 ? g_cfg.fov : 1;
+    return zoom;
 }
-// Fixed room cameras are also framed for 4:3, and the widescreen fix adds width, which shows
-// past the room at the sides. They are zoomed in until the sides match the 4:3 framing.
 static float ScaleFov(float fov) {
-    if (((Mem<unsigned>(0xa2beb8) & 0x20000000) && Mem<int>(0xa2beec) != 0x2d) || Mem<int>(0xa0a704)) return fov;
-    float k = 1;
-    int kind = CameraKind();
-    if (kind == 1 && g_cfg.fov > 0) k = g_cfg.fov;
-    if (kind == 0 && g_cfg.widescreen && ScreenW() * 3 > ScreenH() * 4) k = ScreenH() * 4.0f / (ScreenW() * 3.0f);
+    float k = FovK();
     if (k == 1) return fov;
     const float kHalfRad = 3.14159265f / 360;
     float f = atanf(tanf(fov * kHalfRad) * k) / kHalfRad;
@@ -137,6 +143,7 @@ static HRESULT __stdcall hSetSamplerState(IDirect3DDevice9 *dev, DWORD sampler, 
 // it draws into its effect textures. Direct3D needs the depth buffer and the render target to have
 // the same sample count, so the game's buffer is made with the back buffer's count, and a spare
 // buffer without multisampling is bound whenever the target is a plain texture.
+static bool g_camHooks; // the projection hooks are in
 static int g_msaa; // sample count the device was made with
 static IDirect3DSurface9 *g_spareDepth;
 static UINT g_spareW, g_spareH;
@@ -215,8 +222,57 @@ static void HookDevice() {
     Log("anisotropic filtering: %dx", g_cfg.anisotropy);
 }
 
+// Cinematic actor shadows. Each actor of a cinematic (table [0x9674b0]: time +8, entries of
+// 0x28 from +0x30: start, end) has a visibility track (0x584480(table, index), frame ranges at
+// 60 frames a second). An actor waiting off screen is hidden, and a hidden actor is neither
+// posed (0x585e70) nor has its shadow map rendered (0x585b50), so its shadow pops onto walls
+// already in view when it is switched on just before it enters the picture. Both tests are
+// removed, and while an actor is hidden its update runs at the time of its next shown frame
+// (up to ten seconds ahead): the pose and shadow key of hidden frames are not usable, the
+// shadow stays missing with them. The actor itself is still drawn only when shown.
+static float g_actorTime;
+static uintptr_t g_actorTable;
+static void __cdecl ActorTimeEnter(uintptr_t table, int idx) {
+    auto shown = (int(__cdecl *)(uintptr_t, int))0x584480;
+    float &t = Mem<float>(table + 8);
+    g_actorTable = table, g_actorTime = t;
+    if (shown(table, idx)) return;
+    float end = Mem<float>(table + 0x30 + idx * 0x28 + 4), step = 1 / Mem<float>(0x7ccdf4);
+    for (int n = 1; n <= 600; n++) {
+        t = g_actorTime + n * step;
+        if (t > end) break;
+        if (shown(table, idx)) return;
+    }
+    t = g_actorTime;
+}
+static void __cdecl ActorTimeLeave() { Mem<float>(g_actorTable + 8) = g_actorTime; }
+static void *const oActorUpdate = (void *)0x585e70; // eax = actor, ebx = table, edi = index
+__declspec(naked) static void hActorUpdate() {
+    __asm {
+        pushad
+        push edi
+        push ebx
+        call ActorTimeEnter
+        add esp, 8
+        popad
+        call oActorUpdate
+        pushad
+        call ActorTimeLeave
+        popad
+        ret
+    }
+}
+
 void DisplayFrame() {
     if (g_cfg.widescreen && ScreenW() > 0 && ScreenH() > 0) g_aspectK = 0.25f * ScreenW() / ScreenH();
+    // The near plane (float 0x875ed0, 0.15, read by every camera projection and the culling
+    // frustum) is as wide as the picture, and the camera is kept off the walls for the 4:3
+    // one. A wider view pokes its corners through walls beside the camera, so it is pulled in
+    // by the same factor the picture was widened.
+    if (g_camHooks) {
+        float h = (g_cfg.widescreen ? g_aspectK * 3 : 1) * FovK();
+        Mem<float>(0x875ed0) = 0.15f / (h > 1 ? h : 1);
+    }
     if (g_cfg.windowed == 2) Borderless();
     if (g_cfg.anisotropy > 1 || g_msaa > 1) HookDevice();
 }
@@ -335,10 +391,16 @@ void DisplayInit() {
     if (g_cfg.skipIntro) SkipIntro();
     if ((g_cfg.fov > 0 && g_cfg.fov != 1) || g_cfg.widescreen)
         if ((oSetCamProj = (decltype(oSetCamProj))Hook(0x4433a0, {0xa1, 0x28, 0xa6, 0xa0, 0x00}, hSetCamProj))) {
+            g_camHooks = Mem<float>(0x875ed0) == 0.15f;
             RetargetCall(0x44a4f6, 0x442f40, hCullFrustum);
             CallAt(0x4c90b7, {0xd9, 0x80, 0x74, 0x03, 0x00, 0x00}, hLoadCamFov);
             CallAt(0x4cab6a, {0xd9, 0x81, 0x74, 0x03, 0x00, 0x00}, hLoadCamFov);
         }
+    // Cinematic shadows of hidden actors (see ActorTimeEnter). All or nothing.
+    if (Check(0x585e7f, {0x74, 0x4e}) && Check(0x585bb0, {0x74, 0x42}) && RetargetCall(0x585f4a, 0x585e70, hActorUpdate)) {
+        PatchBytes(0x585e7f, {0x74, 0x4e}, {0x90, 0x90});
+        PatchBytes(0x585bb0, {0x74, 0x42}, {0x90, 0x90});
+    }
     if (g_cfg.removeLetterboxing) {
         // Cinematics: the two bar quads (cdecl, the caller pops the arguments later).
         PatchBytes(0x542ffe, {0xe8, 0x2d, 0xfd, 0xec, 0xff}, {0x90, 0x90, 0x90, 0x90, 0x90});
