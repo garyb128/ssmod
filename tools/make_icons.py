@@ -1,4 +1,5 @@
-"""Builds src/icons.bin from the CC0 controller icon pack ("Default" style).
+"""Builds src/icons.bin from the CC0 controller icon pack ("Default" style):
+Free Input Prompts by Julio Cacko, https://juliocacko.itch.io/free-input-prompts
 
 Usage: python tools/make_icons.py <pack folder holding XGamepad and SGamepad>
 
