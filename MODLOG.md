@@ -345,3 +345,30 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 - User dropped the HD font/HUD/menu work: texture loader (src/textures.cpp), extract and
   upscale tools removed. Earlier sections about them are history only.
+
+## Left stick pointer, stick scrolling (untested)
+
+- Pointer readers of the mouse getters 0x53fd20/0x53fd60: menu gather 0x4b50c0 (calls 0x4b512a,
+  0x4b5133; also reads pad axes 1, 2 via 0x53f100) and computer screens 0x5d10b0 (0x5d118d,
+  0x5d119e; reads axes 3/4 and falls to the mouse when they are idle). Left stick added as
+  counts around those calls; in menus only when the game's own axes 1, 2 read zero.
+- PDA scroll 0x581c60: wheel getter 0x53fda0 at 0x581e8b, or +-0.5 on held cursor up/down
+  (0x80000 up = +0.5, 0x100000 down = -0.5), times [0x7dc72c] = 200.1. Right stick Y added
+  as wheel, squared, up to 4; right stick Y pointer movement off while the page asks.
+- User: stick scroll works, left stick pointer does not. The "game reads axes 1, 2" test was
+  always true (the mod feeds the left stick to the pad) and blocked it; 0x4b50c0 stores those
+  axes at [esp+0x18]/[esp+0x14] and overwrites both (0x4b5186, 0x4b51d3) before moving the
+  pointer, so the test guarded nothing. Removed. Untested.
+- Still nothing on the PDA: its pointer is the pane pointer, 0x4a09b0 (pane [0xa5be34] +0x30,
+  +0x34, mouse getters at 0x4a09c4 / 0x4a09cd, mouse only), not 0x4b50c0. Left stick added
+  there too. Untested.
+- User: PDA still nothing, and the left stick now moved the pointer on level select
+  (unwanted). All three call-site hooks removed. The PDA runs the computer-screen pointer
+  (0x5836b0 -> 0x5d13a0 -> 0x5d10b0), which only takes the mouse getters when pad axes 3/4
+  are off centre, so counts added at the call never got used. Now: while 0x5d10b0 ran in
+  the last 100 ms (stamp in hPointerClick), the left stick is added to the global mouse
+  counts, the same route the right stick takes. Untested.
+- User: PDA pointer works with the left stick, but it also turned the camera in play:
+  0x5d10b0 runs for every screen in the level each frame (0x54b420). The stamp moved to the
+  axis read at 0x5d1121, reached only for the screen in use (ebp == [0x970a68]). Untested.
+- User: first person aiming extremely slow at AimSpeed 0.4. AimSpeed now applies to lock-on only.

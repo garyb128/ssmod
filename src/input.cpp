@@ -385,6 +385,15 @@ static uint32_t __cdecl hPointerClick() {
     return r;
 }
 
+// The PDA runs the same pointer (0x5836b0 -> 0x5d13a0). 0x5d10b0 runs for every screen in the
+// level each frame, but reads the pad's axis 3 (call at 0x5d1121) only for the one in use
+// ([0x970a68]). While that happens the left stick moves the pointer too (GamepadFrame).
+static DWORD g_pointerScreen; // when a screen in use last moved its pointer
+static float __cdecl hPointerAxis(int player, int axis) {
+    g_pointerScreen = GetTickCount();
+    return ((float(__cdecl *)(int, int))0x53f100)(player, axis);
+}
+
 // Front-end list screens (level select and the like: 0x4afbd0, 0x4b0820, 0x4b0da0) are not
 // menus: they read the pad's pressed bits through 0x4a1540 and move on d-pad up/down only.
 // Replaces 0x4a1540 to add the left stick as d-pad presses, with auto-repeat.
@@ -456,6 +465,18 @@ static float __cdecl hFlickY() {
     if (!g_flick) return v;
     g_flick = false; // one switch per push, however often the game asks
     return g_st.ry * 1e4f * (Mem<int>(0x91c890) ? -1 : 1); // the caller negates unless [0x91c890]
+}
+
+// ---- scrolling on the PDA ------------------------------------------------------
+// PDA pages with a scroll bar (0x581c60) scroll by the mouse wheel (0x53fda0, call at
+// 0x581e8b) or at a fixed +-0.5 while d-pad up/down is held. The right stick is added as an
+// analogue wheel, up to 8 times the d-pad's speed, and stops moving the pointer up and down
+// while such a page is open.
+static DWORD g_scrollPage; // when a scrolling page last asked for the wheel
+static float __cdecl hScrollWheel() {
+    g_scrollPage = GetTickCount();
+    float v = ((float(__cdecl *)())0x53fda0)();
+    return g_padActive ? v - g_st.ry * fabsf(g_st.ry) * 4 : v;
 }
 
 // ---- name entry --------------------------------------------------------------
@@ -606,13 +627,20 @@ static void GamepadFrame() {
 
     // Right stick as mouse movement, with a squared response for fine aiming.
     static float carryX, carryY;
-    // Aiming (first person, camera type 0, or locked on to a target) is slowed: the game turns
-    // the same mouse movement into far more aim than camera movement.
-    uintptr_t cam = Mem<uintptr_t>(0xa7bb94);
-    float m = push * (g_lockedOn || (cam && Mem<int>(cam + 0x218) == 0) ? g_cfg.aimSpeed : 1);
+    // Locked on to a target, the game turns the same mouse movement into far more aim than
+    // camera movement, so it is slowed. First person is not: slowed, it was far too slow.
+    float m = push * (g_lockedOn ? g_cfg.aimSpeed : 1);
     g_lockedOn = false;
+    bool scrolling = GetTickCount() - g_scrollPage < 100; // the right stick scrolls the page instead
     Mem<int>(0x95b648) += Counts(g_st.rx * m * g_cfg.lookX * dt, carryX);
-    Mem<int>(0x95b64c) += Counts(g_st.ry * m * g_cfg.lookY * dt * (g_cfg.invertY ? -1 : 1), carryY);
+    if (!scrolling) Mem<int>(0x95b64c) += Counts(g_st.ry * m * g_cfg.lookY * dt * (g_cfg.invertY ? -1 : 1), carryY);
+
+    if (GetTickCount() - g_pointerScreen < 100) { // PDA or computer screen: left stick as well
+        static float leftCarryX, leftCarryY;
+        float leftPush = sqrtf(g_st.lx * g_st.lx + g_st.ly * g_st.ly);
+        Mem<int>(0x95b648) += Counts(g_st.lx * leftPush * g_cfg.lookX * dt, leftCarryX);
+        Mem<int>(0x95b64c) += Counts(g_st.ly * leftPush * g_cfg.lookX * dt, leftCarryY);
+    }
 }
 
 static void __cdecl hPoll() {
@@ -722,7 +750,9 @@ void InputInit() {
         RetargetCall(0x4ba7cc, 0x53efa0, hMenuConsumeBack);
     }
     RetargetCall(0x5d10cc, 0x53fd00, hPointerClick);
+    RetargetCall(0x5d1121, 0x53f100, hPointerAxis);
     RetargetCall(0x58378a, 0x53ef40, hPdaPressed);
+    RetargetCall(0x581e8b, 0x53fda0, hScrollWheel);
     if (Mem<uintptr_t>(0x87c764) == 0x4a9840) Set<uintptr_t>(0x87c764, (uintptr_t)hSoundMenu);
     if (Mem<uintptr_t>(0x87c834) == 0x4ab7c0) Set<uintptr_t>(0x87c834, (uintptr_t)hSoundMenu);
     if (Check(0x60eb42, {0xe8}) && Check(0x60ece6, {0xe8}) && Check(0x60eb73, {0xe8}) && Check(0x60ee2d, {0xe8})) {
