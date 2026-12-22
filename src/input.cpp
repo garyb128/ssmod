@@ -637,6 +637,17 @@ static void GamepadFrame() {
     if (!g_have || kbm) g_padActive = false;
     else if (padInput || !everKbm) g_padActive = true;
 
+    // The step check 0x545510 still opens the pause menu for a pad reported missing in the mask
+    // [0x959e0c], which nothing on PC sets. It waits for a cutscene to end; so does the report,
+    // unless a pad is there again or the player carries on with the keyboard.
+    static bool lost;
+    if (g_cfg.pauseOnDisconnect && was && !g_have && Focused()) lost = true, Log("gamepad lost: pausing");
+    if (lost) {
+        uint32_t bit = 1u << (Mem<int>(0x970200) & 31), &missing = Mem<uint32_t>(0x959e0c);
+        lost = !g_have && !kbm && !Mem<int>(0x96536c) /* pause menu open */;
+        missing = lost ? missing | bit : missing & ~bit;
+    }
+
     if (g_cfg.padLog) {
         static uint32_t last = ~0u;
         if (g_st.buttons != last)

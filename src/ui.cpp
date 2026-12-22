@@ -303,9 +303,10 @@ static void __cdecl hTitlePrompt(float x, float y, const char *text, unsigned co
 // 40), but drawn in the HUD pass, so they need the virtual width. An expiring line is set from
 // inside that pass, where the width is virtual already.
 static int __cdecl hTutorialWidth() {
-    int w = Mem<int>(0x872500);
     float s = Scale();
-    return g_hud || s <= 1.01f ? w : (int)(w / s);
+    if (g_hud || s <= 1.01f) s = 1;
+    int radar = g_cfg.radar ? 140 * Mem<int>(0x872504) / 480 : 0; // it covers the right end of these lines
+    return (int)((Mem<int>(0x872500) - radar) / s);
 }
 
 void UiInit() {

@@ -20,8 +20,11 @@ struct Config {
     bool skipIntro; // no publisher/developer logo movies at startup
     bool uiStats;  // log 2D batch statistics per call site
     bool pad, invertY, rumble, padLog; // gamepad on/off, inverted look, vibration, [Debug] PadLog
+    bool pauseOnDisconnect;       // open the pause menu when the pad in use goes away
     int buttonIcons;                   // 0 names, 1 icons for the pad in use, 2 PlayStation icons always
     float deadzone, lookX, lookY, aimSpeed;      // stick deadzone 0..1; look speed in mouse counts per second
+    bool radar, bossLines, johnLines, rainOnLens, murmurs; // [Restored]
+    float musicDip;               // [Restored] how far music drops under speech; 1 = to half
 };
 extern Config g_cfg;
 
@@ -50,3 +53,4 @@ void DisplayInit();
 void DisplayFrame();
 void InputInit();
 void UiInit();
+void RestoreInit();

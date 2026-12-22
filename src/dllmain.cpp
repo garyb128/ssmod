@@ -103,11 +103,18 @@ static void LoadConfig() {
     g_cfg.pad = I("Gamepad", "Enabled", 1) != 0;
     g_cfg.invertY = I("Gamepad", "InvertY", 0) != 0;
     g_cfg.rumble = I("Gamepad", "Rumble", 1) != 0;
+    g_cfg.pauseOnDisconnect = I("Gamepad", "PauseOnDisconnect", 1) != 0;
     g_cfg.buttonIcons = I("Gamepad", "ButtonIcons", 1);
     g_cfg.deadzone = F("Gamepad", "Deadzone", "0.15");
     g_cfg.lookX = F("Gamepad", "LookSpeedX", "1400");
     g_cfg.lookY = F("Gamepad", "LookSpeedY", "900");
     g_cfg.aimSpeed = F("Gamepad", "AimSpeed", "0.4");
+    g_cfg.radar = I("Restored", "Radar", 0) != 0;
+    g_cfg.bossLines = I("Restored", "BossLines", 1) != 0;
+    g_cfg.johnLines = I("Restored", "JohnFightLines", 1) != 0;
+    g_cfg.rainOnLens = I("Restored", "RainOnLens", 1) != 0;
+    g_cfg.murmurs = I("Restored", "PatientMurmurs", 1) != 0;
+    g_cfg.musicDip = F("Restored", "MusicDip", "1.0");
     g_cfg.padLog = I("Debug", "PadLog", 0) != 0;
 }
 
@@ -125,6 +132,7 @@ static void TryPatch() {
     DisplayInit();
     InputInit();
     UiInit();
+    RestoreInit();
 }
 
 static BOOL(WINAPI *oGetVersionExA)(LPOSVERSIONINFOA);

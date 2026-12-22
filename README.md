@@ -29,6 +29,15 @@ One DLL dropped next to the game. No game files are modified or included.
 - Rumble when hit, when firing, on hard landings, near explosions, when an object held with Telekinesis knocks into
   something and when entering Projection, which the PC version never sent to the controller
 
+**Restored** (left in the PC version but never used; each has a switch in `ssmod.ini`)
+- Stealth radar in the top right corner: walls, guards and what they can see (`Radar`, off by default)
+- The psychic soldier's lines for when his shield breaks
+- John's remarks during the same fight. The recordings are the game's own, the timing is the mod's
+- Raindrops on the camera in the rain levels
+- The asylum's patients murmur to themselves now and then
+- Music drops while someone nearby is talking. The game kept the volume control but not what drove it, so that part is new
+- The game pauses if the controller disconnects while you are playing on it
+
 **Quality of life**
 - Skip the startup logos
 - Skip cutscenes on first viewing

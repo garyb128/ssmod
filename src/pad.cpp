@@ -51,15 +51,17 @@ bool PadPoll(PadState &st, float deadzone) {
         g_init = true;
         Log("SDL %d.%d.%d gamepad input ready", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
     }
+    bool removed = false;
     for (SDL_Event e; SDL_PollEvent(&e);) {
         if (e.type == SDL_EVENT_GAMEPAD_REMOVED && g_pad && e.gdevice.which == SDL_GetGamepadID(g_pad)) {
             SDL_CloseGamepad(g_pad);
             g_pad = nullptr;
+            removed = true;
             Log("gamepad removed");
         }
     }
     if (!g_pad) OpenFirst();
-    if (!g_pad) return false;
+    if (!g_pad || removed) return false; // the loss is reported once even if another pad takes over
 
     Stick(SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, deadzone, st.lx, st.ly);
     Stick(SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, deadzone, st.rx, st.ry);

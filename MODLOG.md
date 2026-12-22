@@ -442,3 +442,62 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - Losing focus: WM_ACTIVATEAPP 0 (0x416e70) pauses the frame loop (0x6438c0), so MergeGamepad no longer runs and SDL, which ends a
   buzz only when pumped, does not either: the motor kept going until the game was back in front. The stop in bbd2c0d sat in
   MergeGamepad and never ran. It is now in the handler, at the sound pause call 0x416f84.
+
+## Restored: radar, boss lines, John's remarks, lens rain, music dip, disconnect pause (radar confirmed in game by the user, the rest untested)
+
+All in `src/restore.cpp` but the pause (`GamepadFrame`). [S] throughout: disassembly, and the built DLL run over a memory dump.
+
+- **Radar**: 0x63ea50, last jump of the HUD root (0x6384db), draws only when [0x964b10] is set; nothing writes that. Box in 640ths of
+  the width (0x63ea97), map through a 640x480 view (0x63e52d -> 0x616e80), so both stretch on a wide screen: the view is made as wide
+  as the screen's shape asks, right edge at 640. It leaves clip box, write mask, blend, depth, view and projection changed.
+  Companion portraits (0x63bad0) start in the same corner; their first offset (0x63bb9d, 40) becomes 26 + the box. Hint lines
+  (0x62ffa0) run under it: wrapped 140 units earlier. It also sets 0x2000000 in object+0xc4 for everyone on the map, which the stock
+  game never does: script command WaitPropNotDrawn (0x6211a2), objects with template flag 0x1000 (0x5f00e1) and bed patients
+  (0x4742b3, 0x474548) look at it, in last frame's copy at object+0xc8 (0x5eff54). Both writes are zeroed, so the radar only draws.
+- **Psychic soldiers** (level 76, PAN1..PAN4, handler 0x4629c0, state [0x910418]): 0x462820(character, kind) says a line. Kinds: 0 shield
+  broken (lines 0x15a2..0x15a6, no caller), 1 shot, 2 powers, 3 getting up after a knockdown with shield left, 4 healing over, 5 John hit
+  (return 0x520a4d a bolt, 0x5b29d4 a thrown object). The shield flag is cleared by 0x47f9d0, for them from 0x462b62, 0x462c7e and,
+  when shot down, the bullet update 0x5222b7. All three now say kind 0.
+- **John's remarks** 0x158a..0x1594: recorded, no reference anywhere. **The moments are this mod's choice**, see `Heard`; each once per load.
+  Left out: 0x158c, 0x158d, 0x1595, and 0x1596, the soldiers' opening. Spoken through 0x453680 as John's line at 0x559c84. 0x456900 can
+  refuse (player busy, stunned); then nothing is queued at brain+0x958 and he tries again. Silent while a script plays a scene:
+  [0xa0a704] (0x61dd90). The cutscene bit 0x20000000 in [0xa2beb8] marks whole cutscene levels, not scenes within one.
+- **Music dip**: 0x60e069 lowers music layer 3 by 0x60f480() / 10000 / 2, a stub returning 0. **The measure is this mod's**: the loudest
+  voice slot (0x9e2040, 31 x 0x44; +0xc handle, +0x1c level, +0x40 paused) whose sample has flag 0x4000. Not counted: +0x40 == 1, lines
+  loaded ahead by scripts (0x60e0b0), silent. Off while [0x9ab744] >= 4 (cutscene tracks) or [0x8b2234] >= 0 (0x60c230: a sound that
+  replaces the music, 17 story scenes): those hold the dialogue and go through layer 3 themselves, -3.6 dB.
+- **Lens rain**: only the snow update calls 0x508230, which moves the drops; the draw (0x509ea0 -> 0x505450 -> 0x5050c0) runs in rain too.
+  Its first half uses blend mode 10 (DESTCOLOR / SRCALPHA): black boxes on PC. Mode 0x1c (DESTCOLOR / ONE) with the fade in the
+  colour instead of alpha. The dark half jumped 2% of the screen per frame (0x505207, 0x505226): held still. Levels 52, 72, 75. Drops
+  scale with the screen's width. The spray sheet 0x507890 is left out.
+- **Disconnect**: 0x545510 opens the pause menu for a pad set in [0x959e0c]; nothing sets it. Kept set until the menu is open
+  ([0x96536c]; [0x9ebddc] is also set by the weapon selector), the pad is back or a key is pressed. `PadPoll` reports the loss
+  once even when a second pad takes over.
+
+## Patients' murmurs, projections through walls, game over menu, credits (confirmed in game by the user)
+
+[S]: disassembly, and the built DLL run over a memory dump; the projections with the game's own target switch, clear and depth mode on a
+real Direct3D device.
+
+- **Murmurs**: patients (AI 0x474260 type 0x80 in bed, 0x474500 types 0x10 / 0x20 on their feet) say sound 0x14d + rnd % 10 when rnd & 0x1ff
+  is 0 and bit 0x2000000 of object+0xc8 is set, which only the unused radar does. The ten clips (SFX_52_BED_PATIENT_MURMER01..10) load in
+  level 52 only. The bit test is replaced by the game's hearing test (0x456ba0, 10 m). The generator 0x61b270 returns its low bits: the stock
+  roll reaches five of the ten clips, and none at all with some steady counts of calls per frame, so its high half is used. By the
+  stock odds a ward of five would start one every 2.4 s; **the pause of 8 to 16 s for all patients together is this mod's**. They follow the
+  Sound slider, guards do not hear them, nothing plays during a scene or under a conversation. Line flag 0x80 lets a cry of pain cut one off
+  (0x5dff81); without it a patient who is hit stays calm.
+- **User: the child's blue projections show through walls.** Fault of the mod's AntiAliasing. 0x4ec760 (psi type 4: the projected children,
+  character types 27..35, and the player's own) draws the character into the screen-sized texture [0x9417a0] against the scene's depth buffer, clearing
+  only the colour, then lays it over the picture with no depth test. `MatchDepth` had put the empty spare buffer there. Charm (0x4ec260) does
+  the same. Of the 24 calls of 0x40fcd0 only these two (0x4ec833, 0x4ec3f1) need the scene's depth. They now draw into a multisampled
+  surface (`g_standIn`, about 265 MB at 3840x2160 with 8 samples, made on first use), copied into the texture at the next target switch. The game's own
+  depth buffer is made without "discard" (0x417667), since the mod is what swaps it in mid-frame.
+- **User: the UI of the game over screen is not scaled correctly.** That screen is the widget menu 0x8aa1cc (Restart from checkpoint, Retry, Abort
+  mission), opened by 0x57cbb0; the code called the pause menu above is this one. It was drawn in the virtual screen, but row heights
+  are stored when it is built, as a share of menu screen 0's rectangle, and that was still the real screen (rows a quarter of
+  their size, text cut off) or the PDA's 256x256 (rows too far apart). `hMenuOpen` (0x57c10e) sets the rectangle first.
+- **User: credits text is not scaled correctly.** Credits are "level" 0x68 (0x4c6df0 update, 0x4c6e20 draw): 30 still pages, table 0x880e80, in raw
+  pixels. The text draw 0x4c6a00 and the layout step 0x4c6760, which centres the page on the view height, now run in the virtual screen. The
+  slide show behind is left alone; it is drawn for 4:3. UIScale counts as 1.4 at most there: the longest page is 320 lines high.
+- Loading bar (0x615ea0 on the fade, 0x615fc0 while loading): 8 px high, 64 px from the bottom at any resolution. Also in the virtual screen now,
+  the fade itself (0x4aee30) not.
