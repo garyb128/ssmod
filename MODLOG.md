@@ -436,4 +436,5 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   the firing hand's weapon state (player+0x220 and player+0x584; 0x529a1d) and nothing reads it. `ShotRumble` takes it from
   there, above 0.1 only (0x59da8d). The fade is not used, since the 0.2 s hold covers it. User: works.
 - Not addressed: while the player is tranquillised the drain (damage type 0x31, every tick) overwrites the strength of a hit before it
-  is sent (0x5dee6e), so darts and later bullets give no rumble. A connected pad also rumbles while keyboard and mouse are in use.
+  is sent (0x5dee6e), so darts and later bullets would give no rumble. [S] emulated only. User: the tranquilliser does rumble; that log
+  has shots fired (38 of 127) and no hits taken. A connected pad also rumbles while keyboard and mouse are in use.
