@@ -120,6 +120,7 @@ static void TryPatch() {
     g_patched = true;
     LoadConfig();
     Log("game code decrypted; applying patches");
+    TimingInit();
     DisplayInit();
     InputInit();
     UiInit();

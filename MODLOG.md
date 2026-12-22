@@ -383,3 +383,19 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   0x62feae with the virtual width.
 - Other callers of the wrap 0x611c70 with a screen-based width (0x5430f5, 0x63f917, 0x63fa54,
   0x63fb6c) wrap while drawing, inside the virtual screen, so they agree already.
+
+## Camera judder: stock timer precision (untested in game)
+
+- User: camera shake or bobble when aiming or in cutscenes. Measured live (read-only, 15 s, PC up
+  4.9 h, 240 Hz, borderless): every frame delta exactly 17.578 ms (9/512 s, the float step of
+  seconds-since-boot), 56.9 fps, 53 of 853 frames with 2 ticks. The camera moved x1.95 as far on
+  those frames as on their neighbours: about 3.5 jolts a second while it moves.
+- Went back to stock with 5c69b40, which removed the high-fps feature and the timer fix with it.
+- timing.cpp: hooks 0x4242e0 (init) and 0x4243e0 (update). QPC clock; with the limiter on, time
+  advances in whole 1/60 s ticks on a fixed schedule. Minimum 0 (loading 0x6162e8, movies
+  0x62fa3a, fast-forward) stays a plain measurement. Still 60 fps, no high-fps mode.
+- Harness with simulated vsync, 20 s each: 60, 144 and 239.96 Hz no 2-tick frames, 59.94 Hz one.
+- Frame counter 0x9ebde4 goes up once per timeTickStart (use it to sample per frame; the timer's
+  own "now" also changes inside the wait loop). View matrix: [camera+0x208].
+- Screenshot of hanging in the inner corner of a ledge, forearms through the slab: nothing in the
+  mod touches climbing, animation or collision. Assumed stock, not compared with the mod off.
