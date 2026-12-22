@@ -278,6 +278,15 @@ static void __cdecl hTitlePrompt(float x, float y, const char *text, unsigned co
     if (g_vsReady) VsLeave();
 }
 
+// Tutorial lines are wrapped once, when level code sets them (0x62fe80, to the screen width less
+// 40), but drawn in the HUD pass, so they need the virtual width. An expiring line is set from
+// inside that pass, where the width is virtual already.
+static int __cdecl hTutorialWidth() {
+    int w = Mem<int>(0x872500);
+    float s = Scale();
+    return g_hud || s <= 1.01f ? w : (int)(w / s);
+}
+
 void UiInit() {
     RetargetCall(0x4a36f4, 0x613130, hTitlePrompt);
     if (!g_cfg.uiScale && !g_cfg.uiStats) return;
@@ -307,6 +316,10 @@ void UiInit() {
     JumpTo(0x630340, {0xe9, 0x3b, 0xa1, 0x00, 0x00}, hHints);
     RetargetCall(0x542dde, 0x4d2df0, hBlurA);
     RetargetCall(0x542e09, 0x4d3060, hBlurB);
+    if (Check(0x62feae, {0xa1, 0x00, 0x25, 0x87, 0x00})) { // mov eax, [0x872500] -> call
+        Set<uint8_t>(0x62feae, 0xe8);
+        Set<int32_t>(0x62feaf, (int32_t)((uintptr_t)hTutorialWidth - 0x62feb3));
+    }
     oMessage = Hook(0x639b50, {0x53, 0x55, 0x8b, 0x6c, 0x24, 0x14}, hMessage);
     oMessage2 = Hook(0x639db0, {0x8b, 0x44, 0x24, 0x0c, 0x8b, 0x4c, 0x24, 0x08}, hMessage2);
 }

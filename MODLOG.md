@@ -372,3 +372,14 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   0x5d10b0 runs for every screen in the level each frame (0x54b420). The stamp moved to the
   axis read at 0x5d1121, reached only for the screen in use (ebp == [0x970a68]). Untested.
 - User: first person aiming extremely slow at AimSpeed 0.4. AimSpeed now applies to lock-on only.
+
+## Tutorial lines running off the screen (untested)
+
+- User: the possession tutorial (text table +0x45f8, set at 0x557525) trailed off the screen.
+- Tutorial lines: set by 0x62ffa0(text, ticks) / 0x62ffe0, wrapped once in 0x62fe80 to
+  [0x872500] - 40, kept in two 512-byte buffers at 0x9f4700, drawn at x = 20 by 0x630080 from the
+  HUD root (0x638200 -> 0x63d570 -> 0x63d78f). The wrap ran on the real width (2520 px), the
+  draw in the virtual screen (768 px at 2560x1600). `hTutorialWidth` replaces the load at
+  0x62feae with the virtual width.
+- Other callers of the wrap 0x611c70 with a screen-based width (0x5430f5, 0x63f917, 0x63fa54,
+  0x63fb6c) wrap while drawing, inside the virtual screen, so they agree already.
