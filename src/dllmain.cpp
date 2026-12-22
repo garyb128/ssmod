@@ -109,7 +109,6 @@ static void LoadConfig() {
     g_cfg.lookY = F("Gamepad", "LookSpeedY", "900");
     g_cfg.aimSpeed = F("Gamepad", "AimSpeed", "0.4");
     g_cfg.padLog = I("Debug", "PadLog", 0) != 0;
-    g_cfg.rumbleTest = I("Debug", "RumbleTest", 0) != 0;
 }
 
 // ---- startup trigger ---------------------------------------------------------

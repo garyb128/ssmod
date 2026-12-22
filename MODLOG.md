@@ -430,7 +430,7 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   0x4a75a0, 0x417220, 0x59da80; menu structs faked). Presses of 1 to 20 frames all give one step, on all four pages.
 - User: still no rumble, though the log had "rumble: working" (SDL accepted it). A hit asks for 0.9 and loses 30% per frame, so 7
   frames in all. Each level is now held for 0.2 s after the last time it was asked for, unless a stronger one comes.
-  `[Debug] RumbleTest=1` buzzes at full strength for 1 s on Back / View / Share and logs each level. User: hits are felt now.
+  User: hits are felt now. (1.1.0 has `[Debug] RumbleTest=1`, a 1 s buzz on Back / View / Share plus a log of each level; removed since.)
 - Firing: the texts have a "Vibration mode" of Off / Fire / Hit / Fire&Hit (ids 0x1a7, 0x1a8, 0x1a9, 0x1aa). Each fire mode of a weapon
   (record 0x88b940 + weapon * 0x2ac, mode at +0x60 + mode * 0xac) has a strength at +0x68 and a fade at +0x6c, the same pair as the hit
   table: 0.3 / 0.9, 0.7 / 0.6, 1 / 0.8. The player's shot (0x529760, from 0x52c300 and 0x52c419) copies the strength to +0xd0 of

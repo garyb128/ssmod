@@ -647,7 +647,6 @@ static void GamepadFrame() {
 
     static uint32_t lastBits;
     if (g_bits & ~lastBits & JOY_DOWN2) g_readerCount = 0;
-    if (g_cfg.rumbleTest && g_bits & ~lastBits & JOY_BACK) PadRumble(1, 1, 1000); // does the pad buzz at all?
     lastBits = g_bits;
 
     MenuFrame();
@@ -730,13 +729,12 @@ static void MergeGamepad(GamePad *pad) {
     static DWORD until;
     if (g_cfg.rumble && g_cfg.pad) {
         DWORD now = GetTickCount();
-        int want = ShotRumble(), last = level;
+        int want = ShotRumble();
         if (pad->rumble > want) want = pad->rumble;
         if ((want && want >= level) || (level && (int)(now - until) >= 0)) {
             level = want;
             until = now + 200;
             PadRumble(level / 127.0f, level / 127.0f, 300);
-            if (g_cfg.rumbleTest && level && level != last) Log("rumble: %d of 127%s", level, level > pad->rumble ? " (shot)" : "");
         }
     }
     if (!g_have) return;
