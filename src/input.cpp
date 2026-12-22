@@ -417,11 +417,6 @@ static uint32_t __cdecl hPdaPressed(int player) {
     return r;
 }
 
-// Sound options menu (descriptors 0x87c760 and 0x87c830; update slots hold 0x4a9840 and
-// 0x4ab7c0, the same code): the update runs 0x4a54e0(menu), which changes the selected row on
-// the step bits 0x10 (left) / 0x20 (right) in pane [0xa5be34] + 0x18. Those bits come from
-// 0x4a0730, which only the front end calls, so in the PDA nothing but a mouse click changes a
-// row. Pad left/right is given as a step when the game has not made one itself.
 // Streamed speech (cutscene sound tracks, stream index >= 4, 0x60bf40) takes its level from the
 // Sound volume setting (0x60dea0(0)), so cutscene dialogue ignores the Speech slider and sits
 // at the level of the effects. It follows Speech volume instead (0x60dea0(1)).
@@ -451,6 +446,11 @@ static uint32_t SliderStep(uintptr_t menu) {
     return Mem<uint32_t>(menu + 0xc0) >> 14 & 0x30;
 }
 
+// Sound options menu (descriptors 0x87c760 and 0x87c830; update slots hold 0x4a9840 and
+// 0x4ab7c0, the same code): the update runs 0x4a54e0(menu), which changes the selected row on
+// the step bits 0x10 (left) / 0x20 (right) in pane [0xa5be34] + 0x18. Those bits come from
+// 0x4a0730, which only the front end calls, so in the PDA nothing but a mouse click changes a
+// row. Both get SliderStep instead.
 static void __cdecl hSoundMenu(uintptr_t menu) {
     if (!((int(__cdecl *)(uintptr_t))0x4b6180)(menu) || Mem<int>(0x91c8b0)) return; // as the original
     uint32_t &bits = Mem<uint32_t>(Mem<uintptr_t>(0xa5be34) + 0x18), own = bits & 0x30;
@@ -715,6 +715,13 @@ static int ShotRumble() {
     return level;
 }
 
+// The game stops running frames when its window loses focus (0x416e70), so neither the hold below
+// nor SDL's own time limit would end a buzz. Stopped here, in the sound pause of that handler.
+static void __cdecl hDeactivate() {
+    PadRumble(0, 0, 0);
+    ((void(__cdecl *)())0x60bff0)();
+}
+
 static void MergeGamepad(GamePad *pad) {
     // The game sets pad->rumble during the previous frame's logic and clears it right after
     // this input update (0x43c378). A hit fades out within about 6 frames, too short for a motor
@@ -725,7 +732,6 @@ static void MergeGamepad(GamePad *pad) {
         DWORD now = GetTickCount();
         int want = ShotRumble(), last = level;
         if (pad->rumble > want) want = pad->rumble;
-        if (!g_have) want = 0, until = now; // another window is in front: stop
         if ((want && want >= level) || (level && (int)(now - until) >= 0)) {
             level = want;
             until = now + 200;
@@ -792,12 +798,16 @@ static void __cdecl hBuildPad(GamePad *pad, int idx) {
 
 void InputInit() {
     RetargetCall(0x53f8f2, 0x53fba0, hPoll);
+    RetargetCall(0x416f84, 0x60bff0, hDeactivate);
     RetargetCall(0x53f8b2, 0x540830, hBuildPad);
     if (!g_cfg.pad) return;
     // Story levels give the player fixed profile flags (0x8d, 0x59e194) without the vibration
     // bits 0x30, which the player's own rumble (hits taken, falls, explosions) asks for at 0x59dab2. The
     // Vibration option is tested later, in the setter 0x53f270.
     if (g_cfg.rumble) PatchBytes(0x59dab2, {0x75, 0x3d}, {0x90, 0x90});
+    // While the player is tranquillised, the drain (damage type 0x31) sets a near-zero rumble strength
+    // every tick, over that of the dart itself and of later hits. Return before it does.
+    if (g_cfg.rumble) PatchBytes(0x5dee6e, {0xd9, 0x44, 0x24, 0x04}, {0xc3});
 
     oPromptName = (decltype(oPromptName))Hook(0x53fde0, {0x8b, 0x44, 0x24, 0x04, 0x33, 0xc9}, hPromptName);
     if (!oPromptName) oPromptName = (decltype(oPromptName))0x53fde0;

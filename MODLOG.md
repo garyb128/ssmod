@@ -405,7 +405,8 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   strength by weapon from 0x889f40, falls 0x59f720, explosions by distance 0x5185b0 / 0x51d450; own shots: see
   Firing below) is only sent when the profile flags [[player+0xdbc]+2] have both bits 0x30. Profiles have them (0xfc), but levels with flag
   0x800000 in [0xa2beb8] give the player a fixed profile 0x96ff30 with 0x8d (0x59e194), so it never fired. The jump at
-  0x59dab2 is removed. The Vibration option (profile +0x12c -> [0x87c5cc]) still applies, in the setter.
+  0x59dab2 is removed. The Vibration option (profile +0x12c -> [0x87c5cc]) still applies, in the setter,
+  but no PC menu has its row (0x18) and it is on by default, so `Rumble=` is the only switch.
   The other two sources never had that test: 0x602740, a prop held with Telekinesis knocks into something (full strength), and
   0x5caaf0, entering Projection (animations 0x3cd standing, 0x3d1 crouched).
 - Shadow size: atoi of fx_shadows_dim (call 0x4f7d7d) replaced. [0x88970c] is the only size used: texture 0x4f7e37, clear
@@ -435,6 +436,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   table: 0.3 / 0.9, 0.7 / 0.6, 1 / 0.8. The player's shot (0x529760, from 0x52c300 and 0x52c419) copies the strength to +0xd0 of
   the firing hand's weapon state (player+0x220 and player+0x584; 0x529a1d) and nothing reads it. `ShotRumble` takes it from
   there, above 0.1 only (0x59da8d). The fade is not used, since the 0.2 s hold covers it. User: works.
-- Not addressed: while the player is tranquillised the drain (damage type 0x31, every tick) overwrites the strength of a hit before it
-  is sent (0x5dee6e), so darts and later bullets would give no rumble. [S] emulated only. User: the tranquilliser does rumble; that log
-  has shots fired (38 of 127) and no hits taken. A connected pad also rumbles while keyboard and mouse are in use.
+- Darts: while the player is tranquillised the drain (damage type 0x31, 0x5c0e0d, every tick) overwrites the strength of a hit before
+  it is sent (0x5dee6e), so the dart and later bullets gave no rumble. That branch now returns at once. [S] emulated and offline only.
+- Not addressed: a connected pad also rumbles while keyboard and mouse are in use.
+- Losing focus: WM_ACTIVATEAPP 0 (0x416e70) pauses the frame loop (0x6438c0), so MergeGamepad no longer runs and SDL, which ends a
+  buzz only when pumped, does not either: the motor kept going until the game was back in front. The stop in bbd2c0d sat in
+  MergeGamepad and never ran. It is now in the handler, at the sound pause call 0x416f84.
