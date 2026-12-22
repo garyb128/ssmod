@@ -2,6 +2,7 @@
 #include "mod.h"
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <d3d9.h>
 
@@ -189,9 +190,84 @@ static HRESULT __stdcall hSetDepth(IDirect3DDevice9 *dev, IDirect3DSurface9 *sur
     MatchDepth(dev);
     return hr;
 }
+
+// The Brightness option. The game turns it into a gamma ramp (0x417220), which Direct3D only
+// applies to a fullscreen device. In a window the finished picture is redrawn through the same
+// curve just before it is shown: colour ^ (1 + (8 - setting) / 16), 8 = neutral.
+static int &Brightness() { return Mem<int>(0x8724d8); }
+static IDirect3DTexture9 *g_copy; // the finished picture
+static IDirect3DStateBlock9 *g_saved;
+static IDirect3DPixelShader9 *g_gammaPs;
+// ps_2_0: rgb = pow(tex2D(s0, uv).rgb, c0.x), a = 1
+static const DWORD kGammaPs[] = {
+    0xffff0200, 0x05000051, 0xa00f0001, 0x3f800000, 0x00000000, 0x00000000, 0x00000000, 0x0200001f,
+    0x80000000, 0xb0030000, 0x0200001f, 0x90000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000,
+    0xa0e40800, 0x0200000f, 0x80010001, 0x80000000, 0x0200000f, 0x80020001, 0x80550000, 0x0200000f,
+    0x80040001, 0x80aa0000, 0x03000005, 0x80070000, 0x80e40001, 0xa0000000, 0x0200000e, 0x80010001,
+    0x80000000, 0x0200000e, 0x80020001, 0x80550000, 0x0200000e, 0x80040001, 0x80aa0000, 0x02000001,
+    0x80080001, 0xa0000001, 0x02000001, 0x800f0800, 0x80e40001, 0x0000ffff,
+};
+template <typename T> static void Drop(T *&p) {
+    if (p) p->Release();
+    p = nullptr;
+}
+static HRESULT(__stdcall *oPresent)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
+
+static void DrawBrightness(IDirect3DDevice9 *dev) {
+    IDirect3DSurface9 *back = nullptr, *copy = nullptr, *target = nullptr;
+    D3DSURFACE_DESC d;
+    if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return;
+    back->GetDesc(&d);
+    if (!g_copy) dev->CreateTexture(d.Width, d.Height, 1, D3DUSAGE_RENDERTARGET, d.Format, D3DPOOL_DEFAULT, &g_copy, nullptr);
+    if (!g_saved) dev->CreateStateBlock(D3DSBT_ALL, &g_saved);
+    if (!g_gammaPs) dev->CreatePixelShader(kGammaPs, &g_gammaPs);
+    bool ok = g_copy && g_saved && g_gammaPs && SUCCEEDED(g_copy->GetSurfaceLevel(0, &copy)) &&
+              SUCCEEDED(dev->StretchRect(back, nullptr, copy, nullptr, D3DTEXF_NONE)) && SUCCEEDED(g_saved->Capture());
+    static int logged = -1;
+    if (ok != (logged != 0) || logged < 0) Log("brightness: drawing the option in a window %s (setting %d)", ok ? "works" : "failed", Brightness());
+    logged = ok;
+    if (ok && SUCCEEDED(dev->BeginScene())) {
+        dev->GetRenderTarget(0, &target);
+        if (target != back) dev->SetRenderTarget(0, back);
+        D3DVIEWPORT9 view = {0, 0, d.Width, d.Height, 0, 1};
+        dev->SetViewport(&view);
+        static const struct { D3DRENDERSTATETYPE state; DWORD value; } kStates[] = {
+            {D3DRS_ZENABLE, 0}, {D3DRS_ZWRITEENABLE, 0}, {D3DRS_ALPHABLENDENABLE, 0}, {D3DRS_ALPHATESTENABLE, 0},
+            {D3DRS_STENCILENABLE, 0}, {D3DRS_SCISSORTESTENABLE, 0}, {D3DRS_FOGENABLE, 0}, {D3DRS_CLIPPLANEENABLE, 0},
+            {D3DRS_SRGBWRITEENABLE, 0}, {D3DRS_CULLMODE, D3DCULL_NONE}, {D3DRS_FILLMODE, D3DFILL_SOLID}, {D3DRS_COLORWRITEENABLE, 7},
+        };
+        for (auto &s : kStates) dev->SetRenderState(s.state, s.value);
+        static const struct { D3DSAMPLERSTATETYPE state; DWORD value; } kSampler[] = {
+            {D3DSAMP_MINFILTER, D3DTEXF_POINT}, {D3DSAMP_MAGFILTER, D3DTEXF_POINT}, {D3DSAMP_MIPFILTER, D3DTEXF_NONE},
+            {D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP}, {D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP}, {D3DSAMP_SRGBTEXTURE, 0},
+        };
+        for (auto &s : kSampler) dev->SetSamplerState(0, s.state, s.value);
+        float power[4] = {1 + (8 - Brightness()) * 0.0625f};
+        float w = d.Width - 0.5f, h = d.Height - 0.5f; // Direct3D 9 pixel centres are at whole numbers
+        const float quad[4][6] = {{-0.5f, -0.5f, 0, 1, 0, 0}, {w, -0.5f, 0, 1, 1, 0}, {-0.5f, h, 0, 1, 0, 1}, {w, h, 0, 1, 1, 1}};
+        dev->SetTexture(0, g_copy);
+        dev->SetVertexShader(nullptr);
+        dev->SetPixelShader(g_gammaPs);
+        dev->SetPixelShaderConstantF(0, power, 1);
+        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof quad[0]);
+        if (target && target != back) dev->SetRenderTarget(0, target);
+        g_saved->Apply(); // after the target: setting one resets the viewport
+        dev->EndScene();
+    }
+    Drop(target);
+    Drop(copy);
+    Drop(back);
+}
+static HRESULT __stdcall hPresent(IDirect3DDevice9 *dev, const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty) {
+    if (Brightness() != 8) DrawBrightness(dev);
+    return oPresent(dev, src, dst, wnd, dirty);
+}
+
 static HRESULT __stdcall hReset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *pp) {
-    if (g_spareDepth) g_spareDepth->Release(); // Reset fails while it exists
-    g_spareDepth = nullptr;
+    Drop(g_spareDepth); // Reset fails while these exist
+    Drop(g_copy);
+    Drop(g_saved);
     return oReset(dev, pp);
 }
 
@@ -206,8 +282,11 @@ static void HookDevice() {
     auto dev = Mem<IDirect3DDevice9 *>(0x8dd0f4);
     if (!dev) return;
     void **vt = *(void ***)dev;
+    // Overlays replace these two as well. A slot that was ours and now holds something unknown
+    // is left alone: that code calls us, and hooking it again would loop.
+    if (vt[16] != (void *)hReset && (!oReset || vt[16] == (void *)oReset)) HookSlot(dev, 16, hReset, oReset);
+    if (g_cfg.windowed && vt[17] != (void *)hPresent && (!oPresent || vt[17] == (void *)oPresent)) HookSlot(dev, 17, hPresent, oPresent);
     if (g_msaa > 1 && vt[37] != (void *)hSetRenderTarget) {
-        HookSlot(dev, 16, hReset, oReset);
         HookSlot(dev, 37, hSetRenderTarget, oSetRenderTarget);
         HookSlot(dev, 39, hSetDepth, oSetDepth);
     }
@@ -281,7 +360,7 @@ void DisplayFrame() {
         Mem<float>(0x875ed0) = 0.15f / (h > 1 ? h : 1);
     }
     if (g_cfg.windowed == 2) Borderless();
-    if (g_cfg.anisotropy > 1 || g_msaa > 1) HookDevice();
+    if (g_cfg.windowed || g_cfg.anisotropy > 1 || g_msaa > 1) HookDevice();
 }
 
 // ---- resolution: answer the game's cfg lookups for scr_width / scr_height / scr_hz ----
@@ -292,6 +371,20 @@ static const char *__cdecl hGetVar(const char *name, const char *def) {
     if (name == (const char *)0x7cc3f8) return g_sH;
     if (name == (const char *)0x7cc3ec) return g_sHz;
     return ((const char *(__cdecl *)(const char *, const char *))0x4051b0)(name, def);
+}
+
+// [Display] ShadowSize: width and height in pixels of each character shadow (fx_shadows_dim, 128).
+// The game draws a shadow against its own screen-sized depth buffer, so it has to fit the screen.
+static int __cdecl hShadowSize(const char *text) {
+    int size = g_cfg.shadowSize > 0 ? g_cfg.shadowSize : atoi(text);
+    if (g_cfg.shadowSize > 0) {
+        int most = ScreenW() < ScreenH() ? ScreenW() : ScreenH();
+        if (most <= 0) most = 480;
+        while (size > most) size /= 2;
+        if (size < 64) size = 64;
+    }
+    Log("character shadows: %dx%d", size, size);
+    return size;
 }
 
 // ---- device settings: DXUTFindValidDeviceSettings(out, in, match) ----
@@ -434,6 +527,7 @@ void DisplayInit() {
 
     for (uintptr_t call : {0x41615e, 0x416178, 0x416192, 0x419eb9, 0x419ed3, 0x419eed}) RetargetCall(call, 0x4051b0, hGetVar);
     RetargetCall(0x41a0a0, 0x645a30, hFindValidSettings);
+    RetargetCall(0x4f7d7d, 0x7b40c5, hShadowSize); // atoi of fx_shadows_dim
     Check(0x41766b, {0x6a, 0x00, 0x6a, 0x4b}); // push 0 (multisample type), push D3DFMT_D24S8
 
     // Options-menu mode filter (5 hard-coded 4:3/5:4 sizes, 60-85 Hz): accept every mode.

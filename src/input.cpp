@@ -304,6 +304,9 @@ static void MenuFrame() {
         if (hide) { // park the pointer sprite off screen; nothing reads it with the flag clear
             if (x != kOffscreen) g_savedX[i] = x, g_savedY[i] = y;
             x = y = kOffscreen;
+            // The same position in menu units, which the game works out only with the flag set.
+            // Accept on a slider (0x4a75a0) reads it, and would jump to where the mouse was.
+            Mem<float>(s + 0x20) = Mem<float>(s + 0x24) = kOffscreen;
             g_hidden[i] = true;
         } else if (g_hidden[i]) {
             x = g_savedX[i], y = g_savedY[i];
@@ -438,14 +441,53 @@ static float __cdecl hFalloff(int source, int positioned, float *pos, float *a, 
     return g_speechSample ? 1 - (1 - f) * (1 - f) : f;
 }
 
+// Slider step this frame: 0x10 left, 0x20 right, 0 none. The game's own source is those two bits
+// of the pane [0xa5be34]+0x18, made by 0x4a0730. The PDA never calls it, and the front end calls
+// it twice per frame (0x4a83bf and 0x4a83c6), so the second call wipes the step of a short press.
+// The menu's own left and right (+0xc0, bits 0x40000 and 0x80000: on the press, then repeating)
+// have neither problem, but are only gathered while the pointer is off, as it is for the pad.
+static uint32_t SliderStep(uintptr_t menu) {
+    if (Mem<int>(kScreens + Mem<int>(menu + 0x38) * kScreenSize + 0x10)) return Mem<uint32_t>(Mem<uintptr_t>(0xa5be34) + 0x18) & 0x30;
+    return Mem<uint32_t>(menu + 0xc0) >> 14 & 0x30;
+}
+
 static void __cdecl hSoundMenu(uintptr_t menu) {
     if (!((int(__cdecl *)(uintptr_t))0x4b6180)(menu) || Mem<int>(0x91c8b0)) return; // as the original
-    uintptr_t pane = Mem<uintptr_t>(0xa5be34);
-    uint32_t dir = g_padActive ? (g_stickPressed | ((uint32_t(__cdecl *)(int))0x53ef40)(0)) & (JOY_LEFT1 | JOY_RIGHT1) : 0;
-    bool step = pane && dir && !(Mem<uint32_t>(pane + 0x18) & 0x30);
-    if (step) Mem<uint32_t>(pane + 0x18) |= dir & JOY_LEFT1 ? 0x10 : 0x20;
+    uint32_t &bits = Mem<uint32_t>(Mem<uintptr_t>(0xa5be34) + 0x18), own = bits & 0x30;
+    bits = (bits & ~0x30u) | SliderStep(menu);
     ((void(__cdecl *)(uintptr_t))0x4a54e0)(menu);
-    if (step) Mem<uint32_t>(pane + 0x18) &= ~0x30u;
+    bits = (bits & ~0x30u) | own;
+}
+
+// Two front-end pages have a slider the game only moves with the mouse: Brightness (row 0x1e of
+// the video page, update 0x4a9d20) and mouse sensitivity (row 0x28 of the controls page, update
+// 0x4aa120). The volume page steps its sliders on left and right; these two now do the same.
+// Returns the new level, 1..16 as with the mouse, or 0 when nothing changed.
+static int StepSlider(uintptr_t menu, int row, int level) {
+    uintptr_t item = Mem<uintptr_t>(menu + 0x194);
+    if (!item || Mem<int>(item + 0x14) != row) return 0;
+    if (!((int(__cdecl *)(uintptr_t))0x4b6180)(menu) || Mem<int>(0x91c8b0)) return 0; // as the page updates do
+    uint32_t step = SliderStep(menu);
+    if (!step) return 0;
+    int now = step & 0x10 ? level - 1 : level + 1;
+    now = now < 1 ? 1 : now > 16 ? 16 : now;
+    if (now == level) return 0;
+    if (Mem<int>(0xa5772c)) ((void(__cdecl *)(int))0x425500)(Mem<int>(Mem<uintptr_t>(0xa57738) + 8)); // the volume sliders' click
+    return now;
+}
+static void __cdecl hVideoMenu(uintptr_t menu) {
+    ((void(__cdecl *)(uintptr_t))0x4a9d20)(menu);
+    if (int level = StepSlider(menu, 0x1e, Mem<int>(0x8724d8))) {
+        Mem<int>(0x8724d8) = level;
+        ((void(__cdecl *)(int))0x417220)(level); // gamma ramp, for a fullscreen device
+    }
+}
+static void __cdecl hControlsMenu(uintptr_t menu) {
+    ((void(__cdecl *)(uintptr_t))0x4aa120)(menu);
+    if (int level = StepSlider(menu, 0x28, 17 - Mem<int>(0x87c5d0))) { // stored the other way round
+        Mem<int>(0x87c5d0) = 17 - level;
+        Mem<int>(0xa5bd28) = 1; // options changed
+    }
 }
 
 // ---- lock-on target switch ---------------------------------------------------
@@ -605,6 +647,7 @@ static void GamepadFrame() {
 
     static uint32_t lastBits;
     if (g_bits & ~lastBits & JOY_DOWN2) g_readerCount = 0;
+    if (g_cfg.rumbleTest && g_bits & ~lastBits & JOY_BACK) PadRumble(1, 1, 1000); // does the pad buzz at all?
     lastBits = g_bits;
 
     MenuFrame();
@@ -655,12 +698,41 @@ static float ThroughDeadzone(float v, float d) {
     return v == 0 ? 0 : copysignf(d + fabsf(v) * (1 - d), v);
 }
 
+// Each of the player's shots leaves the weapon's own rumble strength (0..1) in the weapon state of
+// the hand that fired (0x529a1d). It was meant for the "Fire" and "Fire&Hit" vibration modes, of
+// which the PC version only has the texts: nothing reads it. Taken here under the conditions the
+// game sets for the rest (0x53f270: normal play, Vibration on; above 0.1, as at 0x59da8d).
+static int ShotRumble() {
+    uintptr_t player = Mem<uintptr_t>(0xa1d63c);
+    int level = 0;
+    if (!player || Mem<int>(0xa2bd34) != 5 || !Mem<int>(0x87c5cc)) return 0;
+    for (uintptr_t hand : {0x220, 0x584}) {
+        float &shot = Mem<float>(player + hand + 0xd0);
+        if (!(shot > 0.1f)) continue;
+        if ((int)(shot * 127) > level) level = (int)(shot * 127);
+        shot = 0;
+    }
+    return level;
+}
+
 static void MergeGamepad(GamePad *pad) {
     // The game sets pad->rumble during the previous frame's logic and clears it right after
-    // this input update (0x43c378).
-    static int lastRumble;
-    if (g_cfg.rumble && g_cfg.pad && (pad->rumble || lastRumble)) PadRumble(pad->rumble / 127.0f, pad->rumble / 127.0f, 100);
-    lastRumble = pad->rumble;
+    // this input update (0x43c378). A hit fades out within about 6 frames, too short for a motor
+    // to be felt, so each level is held for 0.2 s unless a stronger one comes.
+    static int level;
+    static DWORD until;
+    if (g_cfg.rumble && g_cfg.pad) {
+        DWORD now = GetTickCount();
+        int want = ShotRumble(), last = level;
+        if (pad->rumble > want) want = pad->rumble;
+        if (!g_have) want = 0, until = now; // another window is in front: stop
+        if ((want && want >= level) || (level && (int)(now - until) >= 0)) {
+            level = want;
+            until = now + 200;
+            PadRumble(level / 127.0f, level / 127.0f, 300);
+            if (g_cfg.rumbleTest && level && level != last) Log("rumble: %d of 127%s", level, level > pad->rumble ? " (shot)" : "");
+        }
+    }
     if (!g_have) return;
 
     pad->cur |= g_bits;
@@ -722,6 +794,10 @@ void InputInit() {
     RetargetCall(0x53f8f2, 0x53fba0, hPoll);
     RetargetCall(0x53f8b2, 0x540830, hBuildPad);
     if (!g_cfg.pad) return;
+    // Story levels give the player fixed profile flags (0x8d, 0x59e194) without the vibration
+    // bits 0x30, which the player's own rumble (hits taken, falls, explosions) asks for at 0x59dab2. The
+    // Vibration option is tested later, in the setter 0x53f270.
+    if (g_cfg.rumble) PatchBytes(0x59dab2, {0x75, 0x3d}, {0x90, 0x90});
 
     oPromptName = (decltype(oPromptName))Hook(0x53fde0, {0x8b, 0x44, 0x24, 0x04, 0x33, 0xc9}, hPromptName);
     if (!oPromptName) oPromptName = (decltype(oPromptName))0x53fde0;
@@ -755,6 +831,8 @@ void InputInit() {
     RetargetCall(0x581e8b, 0x53fda0, hScrollWheel);
     if (Mem<uintptr_t>(0x87c764) == 0x4a9840) Set<uintptr_t>(0x87c764, (uintptr_t)hSoundMenu);
     if (Mem<uintptr_t>(0x87c834) == 0x4ab7c0) Set<uintptr_t>(0x87c834, (uintptr_t)hSoundMenu);
+    if (Mem<uintptr_t>(0x87c774) == 0x4a9d20) Set<uintptr_t>(0x87c774, (uintptr_t)hVideoMenu);
+    if (Mem<uintptr_t>(0x87c784) == 0x4aa120) Set<uintptr_t>(0x87c784, (uintptr_t)hControlsMenu);
     if (Check(0x60eb42, {0xe8}) && Check(0x60ece6, {0xe8}) && Check(0x60eb73, {0xe8}) && Check(0x60ee2d, {0xe8})) {
         RetargetCall(0x60eb42, 0x60dea0, hSampleVolume), RetargetCall(0x60ece6, 0x60dea0, hSampleVolume);
         RetargetCall(0x60eb73, 0x60e850, hFalloff), RetargetCall(0x60ee2d, 0x60e850, hFalloff);

@@ -11,6 +11,7 @@ struct Config {
     int width, height, refresh; // 0 = use the desktop mode
     int windowed;               // 0 fullscreen, 1 window, 2 borderless window at the desktop size
     int antiAliasing, anisotropy; // multisample count and anisotropic filter level; 0 = stock
+    int shadowSize;               // pixels across a character shadow; 0 = the game's own
     bool vsync, widescreen;
     float uiScale; // in-level HUD/text size relative to a 480-line screen; 0 = stock
     float fov;     // field of view multiplier, 1.0 = stock
@@ -18,7 +19,7 @@ struct Config {
     bool removeLetterboxing; // no black bars during cutscenes and on the pause screen
     bool skipIntro; // no publisher/developer logo movies at startup
     bool uiStats;  // log 2D batch statistics per call site
-    bool pad, invertY, rumble, padLog; // gamepad on/off, inverted look, vibration, [Debug] PadLog
+    bool pad, invertY, rumble, padLog, rumbleTest; // gamepad on/off, inverted look, vibration, [Debug] PadLog and RumbleTest
     int buttonIcons;                   // 0 names, 1 icons for the pad in use, 2 PlayStation icons always
     float deadzone, lookX, lookY, aimSpeed;      // stick deadzone 0..1; look speed in mouse counts per second
 };

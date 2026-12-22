@@ -71,7 +71,11 @@ bool PadPoll(PadState &st, float deadzone) {
 }
 
 void PadRumble(float low, float high, unsigned ms) {
-    if (g_pad) SDL_RumbleGamepad(g_pad, (Uint16)(low * 65535), (Uint16)(high * 65535), ms);
+    if (!g_pad) return;
+    bool ok = SDL_RumbleGamepad(g_pad, (Uint16)(low * 65535), (Uint16)(high * 65535), ms);
+    static int logged = -1;
+    if (logged != (int)ok) Log(ok ? "rumble: working" : "rumble: the controller refused it (%s)", SDL_GetError());
+    logged = ok;
 }
 
 int PadFamily() {

@@ -12,6 +12,8 @@ One DLL dropped next to the game. No game files are modified or included.
 - Field of view multiplier for the free camera and first person
 - Fixed room cameras fitted to their 4:3 width, so the level edges stay out of view
 - Anti-aliasing (2x to 8x) and anisotropic filtering (up to 16x)
+- Sharper character shadows (`ShadowSize`)
+- The Brightness option also works windowed and borderless
 - HUD, hints, subtitles and level captions scaled with resolution instead of shrinking
 - Optional removal of the cutscene and pause-screen black bars
 - Cutscene shadows and objects no longer pop in at the sides of a wide frame
@@ -20,9 +22,12 @@ One DLL dropped next to the game. No game files are modified or included.
 - Works with any controller SDL3 knows: Xbox, PlayStation, Switch Pro, Steam Deck, Steam Controller and others
 - Button layout follows the console versions
 - Button icons in prompts match the pad in use (Xbox, Nintendo or PlayStation)
-- Menus, level select and the PDA work from the pad
+- Menus, level select and the PDA work from the pad, including the Brightness and Mouse Sensitivity sliders, which the
+  game only moves with the mouse
 - On the PDA and computer screens: left or right stick moves the pointer, right stick scrolls pages
-- Separate camera speed and lock-on aim speed, deadzone, invert Y, rumble
+- Separate camera speed and lock-on aim speed, deadzone, invert Y
+- Rumble when hit, when firing, on hard landings, near explosions, when an object held with Telekinesis knocks into
+  something and when entering Projection, which the PC version never sent to the controller
 
 **Quality of life**
 - Skip the startup logos
@@ -55,6 +60,8 @@ Delete `dinput8.dll`, `ssmod.ini` and `ssmod.log` from the game folder.
   patches were applied.
 - Broken effects or menus with anti-aliasing: set `AntiAliasing=0`.
 - Controller does nothing: check `Enabled=1` under `[Gamepad]` and the Steam Input note above.
+- No rumble: check `Rumble=1`, and rumble in Steam's controller settings if Steam Input is on. `ssmod.log` has a `rumble:` line once the
+  first one is sent.
 - Want a higher frame rate: the game's logic is tied to its frame rate, so the mod does not unlock it. A frame
   generation tool such as Lossless Scaling works with `Windowed=2`.
 

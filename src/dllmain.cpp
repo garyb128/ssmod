@@ -91,6 +91,7 @@ static void LoadConfig() {
     g_cfg.windowed = I("Display", "Windowed", 0);
     g_cfg.antiAliasing = I("Display", "AntiAliasing", 0);
     g_cfg.anisotropy = I("Display", "Anisotropy", 0);
+    g_cfg.shadowSize = I("Display", "ShadowSize", 0);
     g_cfg.vsync = I("Display", "VSync", 1) != 0;
     g_cfg.widescreen = I("Display", "Widescreen", 1) != 0;
     g_cfg.uiScale = F("Display", "UIScale", "1.0");
@@ -108,6 +109,7 @@ static void LoadConfig() {
     g_cfg.lookY = F("Gamepad", "LookSpeedY", "900");
     g_cfg.aimSpeed = F("Gamepad", "AimSpeed", "0.4");
     g_cfg.padLog = I("Debug", "PadLog", 0) != 0;
+    g_cfg.rumbleTest = I("Debug", "RumbleTest", 0) != 0;
 }
 
 // ---- startup trigger ---------------------------------------------------------

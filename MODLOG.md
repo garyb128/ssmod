@@ -68,7 +68,7 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - Second front-end layer (per-player panes [0xa5be34], 0x4a0730): CURSOR bits or left stick with auto-repeat; its mouse flag
   (+0x18 bit 2) has no writer.
 - Title "press start": pressed & 0x40280 (0x4a83f8).
-- Rumble: setter 0x53f270(player, int), needs [0xa2bd34]==5 and option [0x87c5cc] != 0; value at pad+0x34, reset after the poll (0x43c378). No output path.
+- Rumble: setter 0x53f270(player, int), needs [0xa2bd34]==5 and option [0x87c5cc] != 0; value at pad+0x34, reset after the poll (0x43c378). No output path. State 5 is normal play (0x50de10).
 - Prompts: 0x53fde0(mask)->"'KEY'" from table 0x95acc0 (16 bytes per bit: key, name, key2, name2); 0x53fea0(axis);
   0x53f4c0(action) looks the mask up in the player's action table (+0x24 + action*4).
 - Gamepad mod (input.cpp) [S]: SDL3 pad merged into pad 0 after the builder; right stick added to DIMOUSESTATE as counts;
@@ -399,3 +399,41 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   own "now" also changes inside the wait loop). View matrix: [camera+0x208].
 - Screenshot of hanging in the inner corner of a ledge, forearms through the slab: nothing in the
   mod touches climbing, animation or collision. Assumed stock, not compared with the mod off.
+
+## Rumble, shadow size, brightness in a window
+- Rumble: the player's own rumble (0x59da80, strength player+0x968, decay +0x96c per tick; hits taken 0x5dee30 with
+  strength by weapon from 0x889f40, falls 0x59f720, explosions by distance 0x5185b0 / 0x51d450; own shots: see
+  Firing below) is only sent when the profile flags [[player+0xdbc]+2] have both bits 0x30. Profiles have them (0xfc), but levels with flag
+  0x800000 in [0xa2beb8] give the player a fixed profile 0x96ff30 with 0x8d (0x59e194), so it never fired. The jump at
+  0x59dab2 is removed. The Vibration option (profile +0x12c -> [0x87c5cc]) still applies, in the setter.
+  The other two sources never had that test: 0x602740, a prop held with Telekinesis knocks into something (full strength), and
+  0x5caaf0, entering Projection (animations 0x3cd standing, 0x3d1 crouched).
+- Shadow size: atoi of fx_shadows_dim (call 0x4f7d7d) replaced. [0x88970c] is the only size used: texture 0x4f7e37, clear
+  0x4f7f10, viewport 0x4f7f23. fx_shadows_filter ([0x94463c]) is stored and never read.
+- Brightness: 0x417220 sets a gamma ramp, i ^ (1 + (8 - b) / 16), which Direct3D ignores for a windowed device. Present
+  (slot 17) copies the back buffer and redraws it through the same curve, only when windowed and b != 8.
+- Standalone Direct3D test of that pass (not the game): settings 0, 4, 9, 16 within 1/255 of the curve, device state restored,
+  Reset succeeds, with 0 and 8 samples. Direct3D puts slot 69 (SetSamplerState) back on Reset; slots 16 and 17 stay.
+- User: Brightness cannot be changed with the controller. Slider rows (click 0x4a75a0, table 0x4a76c4; draw 0x4a4fd0): 0x11
+  music, 0x13 sound, 0x14 speech, 0x1e Brightness, 0x28 Mouse Sensitivity. Only the volume page steps on left/right (0x4a54e0).
+  Graphics Options (descriptor 0x87c770, update 0x4a9d20) and Control Options (0x87c780, 0x4aa120) never look at the step bits,
+  so those two sliders were mouse only. Both update slots are hooked; range 1..16 as with the mouse.
+- Graphics Options: only Save Changes (row 0x23, 0x4a7dc0) writes secondsight.cfg. Back (0x4a7e50) reads the file again and
+  drops the change, Brightness included.
+- User: that worked with the stick, not the d-pad. The front end runs 0x4a0730 twice per frame (0x4a83bf -> 0x4a12e0 -> 0x4a119b,
+  then 0x4a83c6) on the same counters, and the second call clears the step the first one made on the press. Only a hold of 7
+  frames or more got through. The same thing moved the volume sliders two notches on a press of 7 frames or more, since
+  hSoundMenu added its own. All sliders now use the menu's direction bits, menu+0xc0 & 0x40000 left / 0x80000 right (0x4b50c0: on
+  the press, again after 0.37 s, then every 0.1 s). With the pointer on those are not gathered, and the pane's bits still count.
+- Offline test: the real input.cpp against the game's own code from a memory dump (0x4a12e0, 0x4a0730, 0x4b50c0, both updates,
+  0x4a75a0, 0x417220, 0x59da80; menu structs faked). Presses of 1 to 20 frames all give one step, on all four pages.
+- User: still no rumble, though the log had "rumble: working" (SDL accepted it). A hit asks for 0.9 and loses 30% per frame, so 7
+  frames in all. Each level is now held for 0.2 s after the last time it was asked for, unless a stronger one comes.
+  `[Debug] RumbleTest=1` buzzes at full strength for 1 s on Back / View / Share and logs each level. User: hits are felt now.
+- Firing: the texts have a "Vibration mode" of Off / Fire / Hit / Fire&Hit (ids 0x1a7, 0x1a8, 0x1a9, 0x1aa). Each fire mode of a weapon
+  (record 0x88b940 + weapon * 0x2ac, mode at +0x60 + mode * 0xac) has a strength at +0x68 and a fade at +0x6c, the same pair as the hit
+  table: 0.3 / 0.9, 0.7 / 0.6, 1 / 0.8. The player's shot (0x529760, from 0x52c300 and 0x52c419) copies the strength to +0xd0 of
+  the firing hand's weapon state (player+0x220 and player+0x584; 0x529a1d) and nothing reads it. `ShotRumble` takes it from
+  there, above 0.1 only (0x59da8d). The fade is not used, since the 0.2 s hold covers it. User: works.
+- Not addressed: while the player is tranquillised the drain (damage type 0x31, every tick) overwrites the strength of a hit before it
+  is sent (0x5dee6e), so darts and later bullets give no rumble. A connected pad also rumbles while keyboard and mouse are in use.
