@@ -152,6 +152,11 @@ static HRESULT(__stdcall *oSetRenderTarget)(IDirect3DDevice9 *, DWORD, IDirect3D
 static HRESULT(__stdcall *oSetDepth)(IDirect3DDevice9 *, IDirect3DSurface9 *);
 static HRESULT(__stdcall *oReset)(IDirect3DDevice9 *, D3DPRESENT_PARAMETERS *);
 
+template <typename T> static void Drop(T *&p) {
+    if (p) p->Release();
+    p = nullptr;
+}
+
 static void MatchDepth(IDirect3DDevice9 *dev) {
     IDirect3DSurface9 *rt = nullptr, *ds = nullptr;
     if (FAILED(dev->GetRenderTarget(0, &rt)) || !rt) return;
@@ -180,10 +185,52 @@ static void MatchDepth(IDirect3DDevice9 *dev) {
     }
     rt->Release();
 }
+
+// Two effects draw a character into the screen-sized texture [0x9417a0] against the depth of the
+// scene, so that walls hide it, then lay the texture over the picture with no depth test: a
+// projection (0x4ec760) and Charm (0x4ec260). The spare buffer is empty, so projections showed
+// through walls. For these a multisampled surface stands in for the texture, the scene's depth
+// stays bound, and the surface is copied into the texture when the game sets its next target.
+static bool g_wantScene; // the target being set is one of those
+static IDirect3DSurface9 *g_standIn, *g_standInFor;
+
+static bool UseStandIn(IDirect3DDevice9 *dev, IDirect3DSurface9 *texture) {
+    static bool failed;
+    IDirect3DSurface9 *rt = nullptr;
+    if (failed || FAILED(dev->GetRenderTarget(0, &rt)) || !rt) return false;
+    D3DSURFACE_DESC r, t;
+    rt->GetDesc(&r);
+    rt->Release();
+    texture->GetDesc(&t);
+    // The picture for a monitor in the level is itself drawn into a plain texture: left as it is.
+    if (r.MultiSampleType == D3DMULTISAMPLE_NONE || t.Width < r.Width || t.Height < r.Height) return false;
+    if (!g_standIn) {
+        failed = FAILED(dev->CreateRenderTarget(r.Width, r.Height, t.Format, r.MultiSampleType, r.MultiSampleQuality, FALSE, &g_standIn, nullptr));
+        Log("projections: %ux%u surface with multisampling %s", r.Width, r.Height, failed ? "failed, they will show through walls" : "made");
+        if (failed) return false;
+    }
+    if (FAILED(oSetRenderTarget(dev, 0, g_standIn))) return false;
+    (g_standInFor = texture)->AddRef();
+    return true;
+}
 static HRESULT __stdcall hSetRenderTarget(IDirect3DDevice9 *dev, DWORD i, IDirect3DSurface9 *surface) {
+    if (i == 0 && g_wantScene && !g_standInFor && surface && UseStandIn(dev, surface)) return D3D_OK;
     HRESULT hr = oSetRenderTarget(dev, i, surface);
-    if (i == 0) MatchDepth(dev);
+    if (i != 0) return hr;
+    if (g_standInFor) {
+        D3DSURFACE_DESC d;
+        g_standIn->GetDesc(&d);
+        RECT all = {0, 0, (LONG)d.Width, (LONG)d.Height}; // the texture is larger
+        dev->StretchRect(g_standIn, nullptr, g_standInFor, &all, D3DTEXF_NONE);
+        Drop(g_standInFor);
+    }
+    MatchDepth(dev);
     return hr;
+}
+static void __cdecl hSceneTarget(int texture, int side) {
+    g_wantScene = true;
+    ((void(__cdecl *)(int, int))0x40fcd0)(texture, side);
+    g_wantScene = false;
 }
 static HRESULT __stdcall hSetDepth(IDirect3DDevice9 *dev, IDirect3DSurface9 *surface) {
     HRESULT hr = oSetDepth(dev, surface);
@@ -207,10 +254,6 @@ static const DWORD kGammaPs[] = {
     0x80000000, 0x0200000e, 0x80020001, 0x80550000, 0x0200000e, 0x80040001, 0x80aa0000, 0x02000001,
     0x80080001, 0xa0000001, 0x02000001, 0x800f0800, 0x80e40001, 0x0000ffff,
 };
-template <typename T> static void Drop(T *&p) {
-    if (p) p->Release();
-    p = nullptr;
-}
 static HRESULT(__stdcall *oPresent)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
 
 static void DrawBrightness(IDirect3DDevice9 *dev) {
@@ -266,6 +309,8 @@ static HRESULT __stdcall hPresent(IDirect3DDevice9 *dev, const RECT *src, const 
 
 static HRESULT __stdcall hReset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *pp) {
     Drop(g_spareDepth); // Reset fails while these exist
+    Drop(g_standIn);
+    Drop(g_standInFor);
     Drop(g_copy);
     Drop(g_saved);
     return oReset(dev, pp);
@@ -529,6 +574,11 @@ void DisplayInit() {
     RetargetCall(0x41a0a0, 0x645a30, hFindValidSettings);
     RetargetCall(0x4f7d7d, 0x7b40c5, hShadowSize); // atoi of fx_shadows_dim
     Check(0x41766b, {0x6a, 0x00, 0x6a, 0x4b}); // push 0 (multisample type), push D3DFMT_D24S8
+    if (g_cfg.antiAliasing > 1) {
+        for (uintptr_t call : {0x4ec833, 0x4ec3f1}) RetargetCall(call, 0x40fcd0, hSceneTarget);
+        // That buffer is made with "discard" on: its contents may go when another one is bound in between.
+        PatchBytes(0x417667, {0x6a, 0x01}, {0x6a, 0x00});
+    }
 
     // Options-menu mode filter (5 hard-coded 4:3/5:4 sizes, 60-85 Hz): accept every mode.
     PatchBytes(0x4171b0, {0x8b, 0x44, 0x24, 0x0c, 0x83, 0xf8}, {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3});

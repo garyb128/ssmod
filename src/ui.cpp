@@ -76,7 +76,11 @@ static int g_depth;
 static uintptr_t g_rets[16];
 static int g_saved[12], *g_view;
 
-static float Scale() { return g_cfg.uiScale * Mem<int>(0x872504) / 480.0f; }
+static float Scale() {
+    float u = g_cfg.uiScale;
+    if (u > 1.4f && Mem<int>(0xa246dc) == 0x68) u = 1.4f; // credits: the longest page is 320 lines high
+    return u * Mem<int>(0x872504) / 480.0f;
+}
 
 static void __cdecl VsEnter(uintptr_t ret) {
     g_rets[g_depth & 15] = ret;
@@ -173,7 +177,13 @@ VIRTUAL(hHud, oHud)             // 0x638200 HUD root
 VIRTUAL(hHudExtra, oHudExtra)   // 0x61e860 corner indicator
 VIRTUAL(hSubtitles, oSubtitles) // 0x542d80 subtitles and letterbox text
 VIRTUAL(hCaption, oCaption)     // 0x5443b0 level caption (place and date, bottom left)
-// In-level pause menu. Its update (0x57c7e0) hands the menu system a pixel rectangle taken
+// Credits ("level" 0x68, from the menu and after the last level): still pages over a slide show.
+// Only the text: its layout step centres the page on the view's height, the draw places it.
+VIRTUAL(hCreditsLayout, oCreditsLayout) // 0x4c6760
+VIRTUAL(hCreditsText, oCreditsText)     // 0x4c6a00
+VIRTUAL(hLoadBar, oLoadBar)             // 0x615ea0 loading bar, unlit, on the fade to black
+VIRTUAL(hLoadFill, oLoadFill)           // 0x615fc0 and while loading
+// Menu over the level: game over, mission aborted. Its update (0x57c7e0) hands the menu system a pixel rectangle taken
 // from the real view, then the menu update lays out, moves the cursor and hit-tests in that
 // rectangle, and the draw uses the cached layout. Give it the virtual rectangle and run
 // update, draw and cursor in the virtual screen so all three agree.
@@ -198,6 +208,17 @@ static void __cdecl DivRect(float *r) {
     }
 RECT_ARGS(hMenuRectA, 0x4b2200)
 RECT_ARGS(hMenuRectB, 0x4b6440)
+// The menu is built as it opens, before that first update, and the build stores the height of each
+// row as a share of the rectangle: until then the real screen, or the 256x256 of the PDA if it was
+// used, so the rows did not fit the text.
+static void __cdecl hMenuOpen() {
+    ((void(__cdecl *)())0x57bfc0)();
+    float s = g_hud ? 1 : Scale(); // inside a pass the size is virtual already
+    if (s <= 1.01f) s = 1;
+    float w = Mem<int>(0x872500) / s, h = Mem<int>(0x872504) / s;
+    Mem<int>(0xa57190) = 0; // the menu screen in use, as the update sets it
+    for (uintptr_t set : {0x4b2200, 0x4b6440}) ((void(__cdecl *)(float, float, float, float))set)(0, 0, w, h);
+}
 
 VIRTUAL(hHints, oHints)         // 0x63a480 hint box layout (target Y from the view bottom)
 VIRTUAL(hMessage, oMessage)     // 0x639b50 creates a hint box (stores its centre)
@@ -302,10 +323,16 @@ void UiInit() {
     oCaption = (void *)0x5443b0; // tail-jumped to after the subtitles
     JumpTo(0x546168, {0xe9, 0x43, 0xe2, 0xff, 0xff}, hCaption);
     JumpTo(0x54634c, {0xe9, 0x5f, 0xe0, 0xff, 0xff}, hCaption);
+    oCreditsLayout = (void *)0x4c6760, oCreditsText = (void *)0x4c6a00;
+    if (Check(0x4c6e7f, {0xe8, 0x7c, 0xfb, 0xff, 0xff}) && JumpTo(0x4c6e0d, {0xe9, 0x4e, 0xf9, 0xff, 0xff}, hCreditsLayout))
+        RetargetCall(0x4c6e7f, 0x4c6a00, hCreditsText); // both or neither
+    oLoadBar = (void *)0x615ea0, oLoadFill = (void *)0x615fc0;
+    RetargetCall(0x4aeeb8, 0x615ea0, hLoadBar);
+    RetargetCall(0x6163e1, 0x615fc0, hLoadFill);
     oMenuUpdate = (void *)0x4ba2f0, oMenuDraw = (void *)0x4b7e10, oMenuCursor = (void *)0x57cc50;
     if (Check(0x57c934, {0xe8, 0xc7, 0x58, 0xf3, 0xff}) && Check(0x57c958, {0xe8, 0xe3, 0x9a, 0xf3, 0xff}) &&
         Check(0x57ca10, {0xe8, 0xdb, 0xd8, 0xf3, 0xff}) && Check(0x57ce2a, {0xe8, 0xe1, 0xaf, 0xf3, 0xff}) &&
-        Check(0x57ce39, {0xe9, 0x12, 0xfe, 0xff, 0xff})) { // all or nothing
+        Check(0x57ce39, {0xe9, 0x12, 0xfe, 0xff, 0xff}) && RetargetCall(0x57c10e, 0x57bfc0, hMenuOpen)) { // all or nothing
         RetargetCall(0x57c934, 0x4b2200, hMenuRectA);
         RetargetCall(0x57c958, 0x4b6440, hMenuRectB);
         RetargetCall(0x57ca10, 0x4ba2f0, hMenuUpdate);
