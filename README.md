@@ -57,10 +57,10 @@ These were left in the PC version but never used. Each one has its own setting i
 Off until you turn them on, because they make sneaking easier:
 
 - **Radar** (`Radar`). A small map in the top right corner showing walls, guards and what the guards can see.
-- **Carrying bodies** (`CarryBodies`). Pick up a knocked-out guard with the action button, carry him somewhere out of
-  sight, and put him down with the crouch button. This also changes tranquilliser darts and knocking a guard out from
-  behind. In the original both kill, which would leave nobody to carry. With this on, most guards pass out first, and die
-  at the point where they would have woken up.
+- **Carrying bodies** (`CarryBodies`). Pick up a guard who is knocked out or dead with the action button, carry him
+  somewhere out of sight, and put him down with the crouch button. In the original, bodies disappear after 30 seconds.
+  With this on, they stay for two minutes, and the time starts again when you put one down. That also gives other guards
+  longer to find them.
 
 On from the start:
 

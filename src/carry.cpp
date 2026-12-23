@@ -1,4 +1,4 @@
-// Pick up, carry and drop knocked-out men. The game has all of it (prompts, animations, sounds, the
+// Pick up, carry and drop knocked-out and dead men. The game has all of it (prompts, animations, sounds, the
 // carried man's own behaviour) except the one store that offers "Pick up body". It was evidently
 // dropped before it was finished: the rest of this file closes the holes that leaves.
 #include "mod.h"
@@ -18,76 +18,107 @@ static Ptr BodyState(Ptr body) { return body ? ((Ptr(__cdecl *)(Ptr))0x5d9850)(b
 // Guards, orderlies, agents, soldiers and the street gang. Not John's doubles, children, squad mates or bosses.
 static bool MayCarry(Ptr who) {
     static const uint8_t kinds[] = {0, 1, 7, 8, 9, 0xa, 0x10, 0x11, 0x13, 0x17, 0x29, 0x2a, 0x2b, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x36, 0x37, 0x39, 0x3a, 0x44, 0x45, 0x46};
-    if (Mem<int>(0xa246dc) == 60) return false; // its script counts sleepers in a room, and two together start talking
     int kind = *(short *)(who + 0x18e);
-    return kind >= 0 && kind < 0x100 && memchr(kinds, kind, sizeof kinds) && (I(who, 0x8e8) == 1 || I(who, 0x8e8) == 0x100 /* gang */) && !(I(who, 0x18) & 8 /* dead */);
+    return kind >= 0 && kind < 0x100 && memchr(kinds, kind, sizeof kinds) && (I(who, 0x8e8) == 1 || I(who, 0x8e8) == 0x100 /* gang */);
 }
 static int __cdecl hUnconscious(Ptr obj) { // GrabCrouched lets the search run while John is crouched: no lifting then
-    return ((int(__cdecl *)(Ptr))0x47c790)(obj) && MayCarry(At(obj, 0xbc)) && !(I(Player(), 0x10) & 1);
+    if (Mem<int>(0xa246dc) == 60 || !((int(__cdecl *)(Ptr))0x47c790)(obj)) return 0; // 60: its script counts sleepers in a room, and two together start talking
+    return MayCarry(At(obj, 0xbc)) && !(I(At(obj, 0xbc), 0x18) & 8 /* dead */) && !(I(Player(), 0x10) & 1);
 }
 
-// ---- tranquilliser darts -----------------------------------------------------
-// The dart gun's drug (0x32) kills: the man becomes a corpse object that nobody can carry. The game also has
-// a drug that makes him pass out (0x30), which no gun uses. So he passes out, and dies when he would wake up:
-// he still never gets up again, and scripts and statistics still get their death.
-constexpr int kDarted = 0x132; // drug kind, +0xa74: passed out from 0x32
-constexpr int kKnocked = 0x133; // the same for a man knocked out from behind, see hKnockOut
-static int __cdecl DrugKind(Ptr who) {
-    int &kind = I(who, 0xa74);
-    if (kind != 0x32 || !MayCarry(who)) return kind;
-    kind = kDarted;
-    return 0x30;
+// ---- dead bodies -------------------------------------------------------------
+// Whoever dies (and darts and the knockout from behind kill) is replaced by an object with a small record of its own.
+// The game can lift, carry, drop and keep those too: it never fades or recycles one that is being carried.
+static float g_keep = 120; // seconds until a body fades, since he died or was put down, or since he was last on screen; the game has 30
+constexpr int kOurs = 0x40000000; // in the record's flags, +4: he was somebody who may be carried
+static bool Dead(Ptr body) { return I(body, 8) == 0x1000; }
+static bool Exists(Ptr body) { // among the dead; the pointer may be an old one
+    for (int i = 0; i < 10; i++) if (body && Mem<Ptr>(0xa10620 + 4 * i) == body) return true;
+    return false;
 }
-static const uintptr_t kDrugBack = 0x485a84;
-__declspec(naked) static void hDrug() { // replaces: mov eax, [esi+0a74h]
+// What guards notice of him is made where he dies. It goes when John lifts him (hArrive), and is made again where he then comes to rest.
+static Ptr g_carried;
+static void Noticeable(Ptr john) {
+    if (!Exists(g_carried)) g_carried = nullptr;
+    if (!g_carried) return;
+    Ptr r = At(g_carried, 0xbc);
+    if (I(r, 0x4c) || !(I(r, 0x50) & 1)) return; // not at rest yet
+    if ((I(r, 4) & 0x62) == 0x42) { // had one, and is not fading: as at 0x5db039
+        int id = ((int(__cdecl *)(int, Ptr, int, int, float, float))0x49c470)(-1, g_carried, I(john, 0x4a0), 4, 1, -1);
+        if (id) ((void(__cdecl *)(int, float))0x49c310)(id, .5f);
+    }
+    g_carried = nullptr;
+}
+static Ptr __cdecl hDies(Ptr man) {
+    bool ours = MayCarry(At(man, 0xbc));
+    Ptr body = ((Ptr(__cdecl *)(Ptr))0x5db090)(man);
+    if (body && ours) I(At(body, 0xbc), 4) |= kOurs;
+    return body;
+}
+static bool MayLift(Ptr obj) {
+    return Dead(obj) ? (I(At(obj, 0xbc), 4) & kOurs) && !I(At(obj, 0xbc), 0x4c) /* lies there */ && !(I(Player(), 0x10) & 1) : hUnconscious(obj);
+}
+// A psi blast, an explosion or a throw leaves him frozen as he fell, in a pose of his own (0x51d and up, one for each of
+// the ten bodies). The walk to him and the lift only know the lying poses, so he is turned into one as John sets off.
+static bool Limp(int pose) { return pose >= 0x51d && pose < 0x527; }
+// In that pose his hips are 1.155 m above the spot where the game has him, so that spot is a metre under the floor. Put it
+// on the floor and draw him where he was, as the game does for those who get up again (0x42e6d3).
+static void OntoFloor(Ptr body) {
+    Ptr m = At(body, 4);
+    float hips[3] = {F(body, 0xa0), F(body, 0xa4) + F(m, 0x100) + 1.155f * F(At(body, 0xbc), 0x44) /* his size */, F(body, 0xa8)};
+    float y = ((float(__cdecl *)(float *, float, float, Ptr *, Ptr *, int, int))0x57e810)(hips, .5f, 0, nullptr, nullptr, 0, 0);
+    if (y < hips[1] - .5f) y = hips[1] - .15f; // he lies on something, a crate say
+    if (fabsf(F(body, 0xa4) - y) < .01f) return; // done before
+    F(m, 0x100) += F(body, 0xa4) - y;
+    I(m, 0x114) |= 0x100;
+    F(body, 0xa4) = y;
+}
+static int __cdecl hPose(Ptr obj, int group) { // not while he still sinks into it: the walk would go by the old pose, to anywhere
+    Ptr m = At(obj, 4);
+    if (F(m, 0x29c) > 0) return 0;
+    if (!Dead(obj) || !Limp(I(m, 0xc4))) return ((int(__cdecl *)(int, int))0x42f2b0)(I(m, 0xc4), group);
+    OntoFloor(obj); // before his distance is measured
+    return 1;
+}
+static void __cdecl hSetOff() {
+    Ptr body = Mem<Ptr>(0x97020c), m = At(body, 4);
+    int was = I(m, 0xc4);
+    if (Dead(body) && Limp(was)) { // as at 0x4891be for those who live, and at 0x5dae40 for how a body turns
+        int chest = I(At(At(m, 0x7c), 0), 8), pose = !(I(body, 0xc) & 0x200000) /* not on screen */ || F(At(m, 0x14) + chest * 0x40, 0x24) < 0 ? 0x66 /* face down */ : 0x67;
+        float yaw = ((float(__cdecl *)(int, int))0x5d9310)(was, pose);
+        ((int(__cdecl *)(Ptr, int, float, float))0x42e560)(body, pose, .25f, 1);
+        F(m, 0x108) = -yaw;
+        I(m, 0x114) |= 0x200;
+        F(body, 0xac) = F(body, 0x114) = fmodf(F(body, 0x114) + yaw + 720, 360);
+        I(m, 0xc4) = pose; // for the walk
+        ((void(__cdecl *)())0x5a66d0)();
+        I(m, 0xc4) = was;
+        return;
+    }
+    ((void(__cdecl *)())0x5a66d0)();
+}
+
+static const uintptr_t kHeldBack = 0x5bbe87, kHeldDone = 0x5bbebd;
+__declspec(naked) static void hHeld() { // replaces: mov edx, [eax+0bch]. What follows is for the living: it writes far past the end of that record.
     __asm {
-        push esi
-        call DrugKind
-        add esp, 4
-        jmp kDrugBack
+        cmp dword ptr [eax + 8], 8
+        jne dead
+        mov edx, [eax + 0bch]
+        jmp kHeldBack
+    dead:
+        jmp kHeldDone
     }
-}
-// Knocking out the man John holds from behind does 99999 damage when its animation ends (0x48d58e): a corpse again.
-// Whoever survives that sleeps for 60 to 90 seconds, so he is spared, and gets the same blow when he would wake up.
-static void Blow(Ptr hit) { ((void(__cdecl *)(Ptr))0x5e0640)(hit); }
-static void __cdecl hKnockOut(Ptr hit) {
-    Ptr who = At(At(hit, 0), 0xbc);
-    if (MayCarry(who)) I(who, 0xa74) = kKnocked;
-    else Blow(hit);
-}
-static void __cdecl hWake(Ptr who, int stage) { // his time is up, or somebody rouses him
-    int how = I(who, 0xa74);
-    char hit[0x5c];
-    ((void(__cdecl *)(void *))0x5dedb0)(hit);
-    At(hit, 0) = At(who, 0);
-    if (how == kKnocked) { // as at 0x48d558
-        At(hit, 4) = At(hit, 8) = At(Player(), 0x20);
-        I(hit, 0x14) = I(hit, 0x18) = I(hit, 0x58) = I(who, 0xa74) = 0;
-        F(hit, 0x1c) = 99999;
-        I(hit, 0x40) = 2;
-        I(who, 0x24) |= 0x20000; // knocked out: counted apart from kills
-        Blow(hit);
-        if (F(At(who, 0), 0x208) <= 0) return;
-        I(who, 0x24) &= ~0x20000; // a script protects him
-    }
-    if (how != kDarted) return ((void(__cdecl *)(Ptr, int))0x424500)(who, stage);
-    // as for a second dart while he lies there (0x48abd5)
-    At(hit, 4) = ((Ptr(__cdecl *)(Ptr))0x416600)(who + 0xa78); // who shot him
-    I(hit, 0x18) = I(who, 0xa74) = 0x32;
-    I(who, 0x24) |= 0x20000; // by a drug: counted apart from kills
-    I(who, 0x1bc) = 0;
-    ((void(__cdecl *)(void *, int))0x5df000)(hit, 0);
 }
 
 // On the action button when that has nothing else to do. The game's code expects it on the crouch button,
 // next to a test for walls that only looks at that button: hence the test here.
-static void __cdecl Offer(int *action, Ptr found) {
-    if (!found || *action) return; // found: the first one in reach. There may be a nearer one, or this one is behind a wall.
+static void __cdecl Offer(int *action) {
+    if (*action) return;
     Ptr p = Player(), body = nullptr;
     float best = 1e9f;
-    for (int i = 0; i < Mem<int>(0x910438); i++) {
-        Ptr o = At(Mem<Ptr>(0xa78e60 + 4 * i), 0);
-        if (o == At(p, 0x20) || !hUnconscious(o) || !((int(__cdecl *)(Ptr))0x5a21d0)(o) /* in reach, in front */) continue;
+    for (int i = 0, men = Mem<int>(0x910438); i < men + 10; i++) {
+        Ptr o = i < men ? At(Mem<Ptr>(0xa78e60 + 4 * i), 0) : Mem<Ptr>(0xa10620 + 4 * (i - men));
+        if (!o || o == At(p, 0x20) || !MayLift(o) || !((int(__cdecl *)(Ptr))0x5a21d0)(o) /* in reach, in front */) continue;
         float at[3] = {F(o, 0xa0), F(o, 0xa4), F(o, 0xa8)}, hit[64];
         float x = at[0] - F(p, 0x144), z = at[2] - F(p, 0x14c), d = x * x + z * z;
         if (d >= best) continue;
@@ -104,10 +135,9 @@ static void __cdecl Offer(int *action, Ptr found) {
 static const uintptr_t kOfferBack = 0x5a468a;
 __declspec(naked) static void hOffer() { // replaces: mov ebx, [esp+98h]; xor edi, edi
     __asm {
-        push edi
-        push dword ptr [esp + 98h] // [esp+94h] before the push above
+        push dword ptr [esp + 94h]
         call Offer
-        add esp, 8
+        add esp, 4
         mov ebx, [esp + 98h]
         xor edi, edi
         mov ecx, ds:[0a1d63ch]
@@ -171,7 +201,12 @@ static void __cdecl hPlayerUpdate() {
     if (Ptr c = john ? At(john, 0xbc) : nullptr) {
         int &state = I(p, 0x1b0);
         if (Carrying()) {
-            if (!BodyState(At(c, 4))) { // a script took him away or woke him
+            Ptr body = At(c, 4);
+            if (BodyState(body) && Dead(body)) {
+                I(At(body, 0xbc), 0x3c) = Mem<int>(0xa2bd40); // seen just now
+                g_carried = body;
+            }
+            if (!BodyState(body)) { // a script took him away or woke him
                 I(p, 0x10) &= ~kCarrying;
                 At(c, 4) = nullptr;
             } else if (Mem<int>(0xa0a704) /* scene */ || (state != 2 && state != 8 && state != 0x20)) {
@@ -189,7 +224,9 @@ static void __cdecl hPlayerUpdate() {
                 At(c, 4) = nullptr;
                 break;
             }
+            if (Exists(At(c, 4))) At(c, 4) = nullptr;
         }
+        if (!Carrying()) Noticeable(c);
     }
     ((void(__cdecl *)())0x5a0900)();
 }
@@ -199,8 +236,11 @@ static void __cdecl hArrive(int ok) { // John has walked up to him, or got stuck
     float x = F(p, 0x144) - F(p, 0xe9c), z = F(p, 0x14c) - F(p, 0xea4);
     bool stuck = !ok && x * x + z * z > 1; // more than a metre short: he would fly onto the shoulder
     if (BodyState(body)) {
-        if (!stuck) return ((void(__cdecl *)(int))0x5bd640)(ok);
-        ((void(__cdecl *)(Ptr, int))0x424500)(At(body, 0xbc), 1); // lies as before
+        if (!stuck) {
+            if (Dead(body)) ((void(__cdecl *)(Ptr))0x49be80)(body); // guards no longer see him
+            return ((void(__cdecl *)(int))0x5bd640)(ok);
+        }
+        if (!Dead(body)) ((void(__cdecl *)(Ptr, int))0x424500)(At(body, 0xbc), 1); // lies as before
     }
     At(c, 4) = nullptr;
     ((void(__cdecl *)(Ptr, int))0x59dd50)(p, 2);
@@ -248,8 +288,8 @@ static float g_sleep = 30; // seconds he stays down at least once put down; the 
 void CarryInit() {
     struct { uintptr_t at, old; void *fn; } calls[] = {
         {0x546018, 0x5a0900, hPlayerUpdate}, {0x5c0f06, 0x5b33c0, hCanRedraw}, {0x52d9ee, 0x57a8f0, hWeaponsOff},
-        {0x5c19c6, 0x5c1820, hFirstPerson}, {0x5a44c7, 0x47c790, hUnconscious}, {0x48ee57, 0x424500, hWake},
-        {0x47e747, 0x42ea30, hLying}, {0x5f4471, 0x439730, hBlow}, {0x48d58e, 0x5e0640, hKnockOut}};
+        {0x5c19c6, 0x5c1820, hFirstPerson}, {0x5a44c7, 0x47c790, hUnconscious}, {0x485456, 0x5db090, hDies},
+        {0x47e747, 0x42ea30, hLying}, {0x5f4471, 0x439730, hBlow}, {0x5a21f0, 0x42f350, hPose}, {0x5a7bb7, 0x5a66d0, hSetOff}};
     // All of it or nothing: half of it can crash.
     for (auto &c : calls)
         if (Mem<uint8_t>(c.at) != 0xe8 || c.at + 5 + Mem<int>(c.at + 1) != c.old) return Log("PATCH SKIPPED: carrying bodies, %x", c.at);
@@ -257,18 +297,21 @@ void CarryInit() {
         !Check(0x48ef42, {0xd8, 0x1d, 0xf0, 0xcf, 0x7c, 0}) || !Check(0x48ef59, {0xd8, 0x05, 0xf0, 0xcf, 0x7c, 0}) ||
         !Check(0x5a2315, {0x89, 0x35, 0x0c, 0x02, 0x97, 0}) || !Check(0x5a4681, {0x8b, 0x9c, 0x24, 0x98, 0, 0, 0, 0x33, 0xff}) ||
         !Check(0x5a39b8, {0x8b, 0x94, 0x24, 0x94, 0, 0, 0, 0xc7, 0x03, 0x1b, 0, 0, 0, 0x89, 0x3a, 0xe9}) || !Check(0x5a7be3, {0xa1, 0x08, 0x02, 0x97, 0}) ||
-        !Check(0x5a685f, {0x6a, 0x0a}) || !Check(0x485a7e, {0x8b, 0x86, 0x74, 0x0a, 0, 0, 0x83, 0xf8, 0x30, 0x75, 0x25}))
+        !Check(0x5a685f, {0x6a, 0x0a}) || !Check(0x5bbe81, {0x8b, 0x90, 0xbc, 0, 0, 0}) ||
+        !Check(0x5daa05, {0xd8, 0x1d, 0xc4, 0x7a, 0x7d, 0}) || !Check(0x5daa46, {0xd8, 0x1d, 0xc4, 0x7a, 0x7d, 0}))
         return;
     for (auto &c : calls) RetargetCall(c.at, c.old, c.fn);
     Set<void *>(0x5a6837, hArrive);
     Set<uint8_t>(0x5a6860, 0x0c); // 4 = put the gun away and remember it, instead of 2 = forget it
     Set(0x48ef44, &g_sleep);
     Set(0x48ef5b, &g_sleep);
+    Set(0x5daa07, &g_keep);
+    Set(0x5daa48, &g_keep);
     for (int i = 0; i < 6; i++) Set<uint8_t>(0x5a2315 + i, 0x90); // the search marked him as the one to grab
     JumpTo(0x5b47f1, {0xc7, 0x45, 0x08, 0, 0}, hLetGo);
     JumpTo(0x5a39b8, {0x8b, 0x94, 0x24, 0x94, 0}, hDropOffer);
     JumpTo(0x5a7be3, {0xa1, 0x08, 0x02, 0x97, 0}, hUseDoor);
-    JumpTo(0x485a7e, {0x8b, 0x86, 0x74, 0x0a, 0}, hDrug);
+    JumpTo(0x5bbe81, {0x8b, 0x90, 0xbc, 0, 0}, hHeld);
     JumpTo(0x5a4681, {0x8b, 0x9c, 0x24, 0x98, 0}, hOffer);
 }
 

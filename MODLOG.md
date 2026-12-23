@@ -637,12 +637,12 @@ built DLL run over a memory dump with the game's own animations, sweeps and coll
 - He always gets there in 9 frames: 2.8 m/s from 1.14 m, 5.2 from 1.5, 7.2 from 1.8 (the most the setting allows).
 - Fault of the original, removed with either setting: 0x5a2315 makes a man lying in reach the target of a grab offered for another.
 
-## Restored: carrying bodies (confirmed in game by the user: darts, knocking out from behind, carrying, dying while carrying, guards attacking)
+## Restored: carrying bodies (confirmed in game by the user: sleeping men, and men killed by shots, a psi blast or telekinesis)
 
-**In short:** The game still has the prompts, the animations and most of the code for carrying a knocked-out person,
+**In short:** The game still has the prompts, the animations and most of the code for carrying a body, asleep or dead,
 but it never offers it. The mod does, and repairs what was left unfinished: John's gun, doors, scenes that start while
-he carries someone, tranquilliser darts that killed instead of knocking out, and guards who wouldn't attack him from
-the side the body was on.
+he carries someone, dead bodies that overwrote other data and faded after half a minute, and guards who wouldn't attack
+him from the side the body was on.
 
 `src/carry.cpp`. [S]: disassembly, and the built DLL run over a memory dump with stand-ins for level geometry and poses.
 
@@ -656,25 +656,42 @@ the side the body was on.
 - **Doors**: hinged ones (type 0x14) are used through 0x5e4190 and given a hinge speed, without John's push animation: the man only
   follows him while no such animation plays. Not switches, lifts, computers, nor hatches (0x16).
 - **hPlayerUpdate** (0x546018): drops him for scenes and any state but 2, 8, 0x20; clears the flag if he is gone; frees a man
-  whose lift never happened. 0x5b47f1 used stack garbage as his speed when falling or dying.
-- **Who**: 21 kinds of guard and the 5 of the street gang (class 0x100), by character +0x18e. Not level 60 (0x563248 counts sleepers). Not dead bodies: recycled at ten.
-- **Darts**: the user's agent in level 68 was dead, not asleep. Both dart guns do damage kind 0x32 (0x88cf04, 0x88df0c); at drug level
-  0.8, 0x485a84 lets only kind 0x30 pass out (0x478b00), 0x32 dies (0x5df000) and becomes a corpse object. No gun has 0x30. hDrug
-  (0x485a7e) sends the kinds that can be carried down the 0x30 branch and marks them 0x132 in +0xa74; hWake (0x48ee57, time is up)
-  kills them as a second dart would (0x48abd5), so scripts still get their death. The weapon table is left alone: level code
-  compares with 0x32 (0x557ab7, 0x5598b6). A body hit takes about 7 s to work, a head hit is immediate.
-- **Knocked out from behind** (reported in game): the man couldn't be picked up, because he was dead. With a man held, the game has
-  three actions: 0x1c shoves him away (he lies for 5-8 s, and can be picked up), 0x1d lets go, 0x1e knocks him out (0x5a68e0,
-  animations 0x157/0x158). When that animation ends, 0x48d58e does 99999 damage and marks it as "knocked out" (0x20000 in +0x24), which
-  only the statistics see. The code after it lets a survivor sleep for 60-90 s (times 0xa2bf6c, by difficulty). hKnockOut spares the
-  men who can be carried and marks them 0x133 in +0xa74; hWake gives them that same blow when the sleep ends, so scripts and statistics
-  still get their death. If a script protects the man (event 1 answers -1), he wakes up, as in the original. Offline test on both
-  versions: 1.4.1 dead after 20 frames and nothing offered, now offered, carried, put down and offered again. Confirmed in game by the user.
+  whose lift never happened. It also runs for a second player the game never uses (state 0x1000000), always after John.
+  0x5b47f1 used stack garbage as his speed when falling or dying.
+- **Who**: 21 kinds of guard and the 5 of the street gang (class 0x100), by character +0x18e. No sleepers on level 60 (0x563248
+  counts them); dead men are fine there.
+- **Dead bodies**: whoever dies is replaced by an object of type 0x1000 (0x5db090) with a record of 0x84 bytes at 0x971748, ten at most
+  (0xa10620; 3, 7 and 5 on levels 0x43, 0x4d and 0x51). The pick-up (0x5a675b, 0x5a689b), its search (0x5a21d8), the body states (from
+  0x5da9ad) and the drop all have a case for that type, and all 41 death animations end in one of the three poses the lift knows
+  (0x5d92a0). Recycling (0x5db3a0) and fading (0x5d91c0) skip one that is being carried. What was missing:
+  - hOffer also goes through the ten. hDies (0x485456) marks those whose kind may be carried with 0x40000000 in the record's flags.
+  - 0x5bbe81 copies John's floor, room and node into the man's record every frame, 0x4a0-0xc68 bytes in: for a dead man that is
+    other data. hHeld skips it for him. This is the one place that did harm.
+  - Guards notice a body through a record of kind 4 made where he dies (0x5db04d). It is deleted when John lifts him (0x49be80) and
+    made again where he comes to rest, if he had one: men killed by others never do.
+  - He faded 30 s after his death, even in plain view (0x5daa46), or 30 s after he was last on screen (0x5daa05). Both are now
+    **120 s**, for every body, and start again when he is put down.
+  - Whoever dies while the physics throw him about (psi blast, explosion, telekinesis) stays frozen as he fell, in a pose of his own
+    (0x51d + slot, copied at 0x5dae13). Telekinesis (0x489340) lets go of a man into the very state a psi blast puts him in
+    (0x488de0). What kills him in the air only marks him (0x482419), and he dies once he lies still. A dead body that is thrown again
+    (0x5d9ac0) ends in the same pose. The search (0x5a21f0) and the walk to him (0x5a6530) only know the lying poses, so he was never
+    offered: found in the user's log. hPose lets him through, and hSetOff turns him face down or face up as John sets off, by the test
+    the game uses for thrown men who live (0x4891be); face down if he wasn't drawn in the last frame, because his joints are out of
+    date then. Until John sets off he lies as he fell. Sideways, both poses put his hips where the object is, so he does not slide.
+  - Not so in height: in that pose his hips are 1.155 m above the spot where the game has him, so the spot is a metre under the floor.
+    John would walk to it, and the body would sink into the floor. OntoFloor puts it on the floor (0x57e810) and draws him where he
+    was, as the game does for those who get up again (0x42e6d3). With no floor within half a metre below his hips he lies on
+    something, a crate say, and the spot goes just below his hips.
+  - hPose also waits until a man has sunk into his pose (a quarter of a second): the walk goes by the old pose until then.
+- **Darts and the knockout from behind** kill in the original: both dart guns do damage kind 0x32 (0x485a84 lets only kind 0x30 pass
+  out, which no gun has), and 0x48d58e does 99999 damage when the knockout's animation ends. Up to 1.4.2 the mod let those men pass
+  out first and die later, because only living men could be carried. That is gone: they die at once, as in the original, so scripts and
+  statistics get their death when they expect it.
 - **Guards held back** (seen in game): their "comrade in my way" test 0x47e630 skips only men in a lying pose (0x47e747), and the poses
   on John's shoulder (0x175..0x17c) are not marked as one: no shot from 12 of 24 sides, no blow from 10. hLying says he lies.
   Punches and kicks count only if they meet their target first (0x5f4471), and the carried man took half: hBlow adds 0x200, the
   game's own "not the man John holds". Hostages are untouched. Bullets still hit the carried man; he keeps 0.7 health (0x48ac10).
-- He stays down 30 s at least after a drop (stock 3 s, shared constant 0x7ccff0, so the two operands are redirected).
+- A sleeping man stays down 30 s at least after a drop (stock 3 s, shared constant 0x7ccff0, so the two operands are redirected).
 
 ## Restored: radar, boss lines, John's remarks, lens rain, music dip, disconnect pause (radar confirmed in game by the user, the rest untested)
 
