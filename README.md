@@ -1,108 +1,144 @@
 # ssmod
 
-Widescreen, gamepad and display fixes for the Steam release of **Second Sight** (2004, Free Radical Design).
+A mod that makes the Steam version of **Second Sight** (2004, Free Radical Design) work properly on a modern PC.
 
-One DLL dropped next to the game. No game files are modified or included.
+Without it, the game stretches its picture on wide screens, draws its on-screen text tiny at high resolutions, and
+doesn't support controllers at all. The mod fixes those problems, and brings back a few features that are still in the
+PC version but were never switched on.
 
-## Features
+It's two files that you copy into the game folder. None of the game's own files are changed.
 
-**Display**
-- Any resolution and refresh rate, fullscreen, windowed or borderless
-- Correct aspect ratio on wide screens (more view to the sides instead of a stretched 4:3 picture)
-- Field of view multiplier for the free camera and first person
-- Fixed room cameras fitted to their 4:3 width, so the level edges stay out of view
-- Anti-aliasing (2x to 8x) and anisotropic filtering (up to 16x)
-- Sharper character shadows (`ShadowSize`)
-- The Brightness option also works windowed and borderless
-- HUD, hints, subtitles and level captions scaled with resolution instead of shrinking
-- Optional removal of the cutscene and pause-screen black bars
-- Cutscene shadows and objects no longer pop in at the sides of a wide frame
+## What it does
 
-**Gamepad**
-- Works with any controller SDL3 knows: Xbox, PlayStation, Switch Pro, Steam Deck, Steam Controller and others
-- Button layout follows the console versions
-- Button icons in prompts match the pad in use (Xbox, Nintendo or PlayStation)
-- Menus, level select and the PDA work from the pad, including the Brightness and Mouse Sensitivity sliders, which the
-  game only moves with the mouse
-- On the PDA and computer screens: left or right stick moves the pointer, right stick scrolls pages
-- Separate camera speed and lock-on aim speed, deadzone, invert Y
-- Rumble when hit, when firing, on hard landings, near explosions, when an object held with Telekinesis knocks into
-  something and when entering Projection, which the PC version never sent to the controller
+### Picture
 
-**Restored** (left in the PC version but never used; each has a switch in `ssmod.ini`)
-- Stealth radar in the top right corner: walls, guards and what they can see (`Radar`, off by default)
-- Knocked-out guards can be picked up, carried and hidden (`CarryBodies`, off by default). Tranquilliser darts, which kill in the original, then make most of them pass out first
-- The psychic soldier's lines for when his shield breaks
-- John's remarks during the same fight. The recordings are the game's own, the timing is the mod's
-- Raindrops on the camera in the rain levels
-- The asylum's patients murmur to themselves now and then
-- Music drops while someone nearby is talking. The game kept the volume control but not what drove it, so that part is new
-- The game pauses if the controller disconnects while you are playing on it
+- **Any resolution and refresh rate**, in fullscreen, in a window, or in a borderless window that covers the screen.
+- **Proper widescreen.** You see more to the left and right, instead of a stretched picture.
+- **Adjustable field of view**, so you can see more (or less) around you in the normal camera and in first person.
+- **Fixed cameras that stay inside the room.** Some rooms are shown from a camera that doesn't move. On a wide screen it
+  would show past the edge of the level, so the mod zooms it in slightly.
+- **Readable text and icons.** The on-screen display, hints, subtitles and level captions grow with your resolution.
+- **Smoother edges** (anti-aliasing), **sharper floors and walls** at a distance (anisotropic filtering) and **sharper
+  character shadows**. These are off until you turn them on.
+- **No black bars** in cutscenes or on the pause screen. You can have them back if you prefer.
+- **Fewer things popping into view** at the sides of the picture during cutscenes.
+- **A Brightness option that also works in a window.** Normally it only works in fullscreen.
 
-**Quality of life**
-- Skip the startup logos
-- Skip cutscenes on first viewing
-- Speech volume slider applies to in-level voices; PDA volume sliders adjustable from the pad
-- Title screen prompt sized correctly and showing the right button
+### Controller
 
-## Requirements
+- **Works with most controllers**, including Xbox, PlayStation, Switch Pro, Steam Deck and Steam Controller.
+- **The buttons are laid out as in the console versions**, and prompts show the icons for your controller (Xbox, Nintendo
+  or PlayStation).
+- **Menus, level select and the PDA all work from the controller**, including the Brightness and Mouse Sensitivity
+  sliders, which the game only lets you change with a mouse.
+- **On the PDA and on computer screens**, either stick moves the pointer, and the right stick also scrolls pages.
+- **Vibration** when John is hit, fires a weapon, lands hard or is near an explosion, when something he holds with
+  Telekinesis knocks into something, and when he enters Projection. The PC version works all this out but never tells
+  the controller.
+- **Your own settings** for camera speed, aiming speed while locked on, inverted up and down, and how far you have to
+  push a stick before it reacts.
 
-- Second Sight, Steam version (app 11550). The mod checks the executable when it loads and leaves the game
-  untouched if it is a different build.
-- Windows. Not tested under Proton; if you try, add `WINEDLLOVERRIDES="dinput8=n,b" %command%` to the launch options.
+### Restored features
 
-## Install
+These were left in the PC version but never used. Each one has its own setting in `ssmod.ini`.
 
-1. Download `ssmod-<version>.zip` from [Releases](../../releases).
-2. Extract `dinput8.dll` and `ssmod.ini` into the game folder, next to `secondsight.exe`
-   (Steam: right-click the game, Manage, Browse local files).
-3. Edit `ssmod.ini` to taste. Every setting is explained in the file.
-4. Steam Input: turn it off for this game, or leave it on a plain gamepad layout. A keyboard/mouse layout doubles
-   every input.
+Off until you turn them on, because they make sneaking easier:
 
-## Uninstall
+- **Radar** (`Radar`). A small map in the top right corner showing walls, guards and what the guards can see.
+- **Carrying bodies** (`CarryBodies`). Pick up a knocked-out guard with the action button, carry him somewhere out of
+  sight, and put him down with the crouch button. This also changes tranquilliser darts. In the original they kill, which
+  would leave nobody to carry. With this on, most guards pass out first, and die at the point where they would have woken
+  up.
+
+On from the start:
+
+- **Extra lines from the psychic soldier**, spoken when his shield breaks.
+- **Remarks from John during the same fight.** The recordings are the game's own. Nothing in the game says when they were
+  meant to play, so the mod decides that.
+- **Raindrops on the camera** in the rainy levels.
+- **Murmuring patients** in the asylum.
+- **Quieter music while someone nearby is talking.** The game had a volume control for this but nothing that used it, so
+  the mod supplies the missing part.
+- **Automatic pause** if your controller disconnects while you're playing with it.
+
+### Small improvements
+
+- Skips the company logos when the game starts.
+- Lets you skip cutscenes the first time you see them.
+- The Speech volume slider now also affects the voices you hear during levels.
+- The volume sliders on the PDA can be changed with a controller.
+- The title screen prompt is a readable size and names the right button.
+
+## What you need
+
+- The **Steam version** of Second Sight. If the mod finds a different version, it leaves the game alone.
+- **Windows.** The mod hasn't been tested on Linux or Steam Deck, where Steam runs Windows games through Proton. If you
+  want to try it there, add this to the game's launch options in Steam: `WINEDLLOVERRIDES="dinput8=n,b" %command%`
+
+## Installing
+
+1. Download `ssmod-<version>.zip` from the [Releases](../../releases) page.
+2. Open the game folder. In Steam, right-click the game, then choose **Manage** and **Browse local files**.
+3. Copy `dinput8.dll` and `ssmod.ini` from the zip into that folder, next to `secondsight.exe`.
+4. If you play with a controller, turn Steam Input off for this game, or set it to a plain gamepad layout. With a
+   keyboard and mouse layout, every button press would count twice.
+
+To change a setting, open `ssmod.ini` in Notepad, edit it, save it and restart the game. Every setting is explained in the
+file.
+
+## Uninstalling
 
 Delete `dinput8.dll`, `ssmod.ini` and `ssmod.log` from the game folder.
 
-## Troubleshooting
+## If something goes wrong
 
-- `ssmod.log` in the game folder is rewritten on every launch. It says whether the mod attached and which
-  patches were applied.
-- Broken effects or menus with anti-aliasing: set `AntiAliasing=0`.
-- Controller does nothing: check `Enabled=1` under `[Gamepad]` and the Steam Input note above.
-- No rumble: check `Rumble=1`, and rumble in Steam's controller settings if Steam Input is on. `ssmod.log` has a `rumble:` line once the
-  first one is sent.
-- Want a higher frame rate: the game's logic is tied to its frame rate, so the mod does not unlock it. A frame
-  generation tool such as Lossless Scaling works with `Windowed=2`.
+- **Effects or menus look broken.** If you turned on anti-aliasing, turn it off again with `AntiAliasing=0`.
+- **The controller does nothing.** Check that `Enabled=1` is set under `[Gamepad]`, and that Steam Input is set up as
+  described under [Installing](#installing).
+- **The controller doesn't vibrate.** Check that `Rumble=1` is set. If you use Steam Input, also check that vibration is
+  on in Steam's controller settings.
+- **You want a higher frame rate.** The game's speed is tied to its frame rate, so the mod doesn't raise it. A separate
+  program that adds in-between frames, such as Lossless Scaling, works if you set `Windowed=2`
+  (borderless window).
+- **Something else.** Look at `ssmod.log` in the game folder. The mod writes a new one every time the game starts, and
+  notes there whether it loaded and whether any of its changes had to be skipped. Include this file if you report a
+  problem.
 
-## Building
+## How it works
 
-Needs Visual Studio 2022 Build Tools (C++, x86), CMake and Ninja.
+When the game starts, it loads a Windows file called `dinput8.dll`, which handles the keyboard and mouse. The mod uses the
+same name, so the game loads the mod instead. The mod passes everything meant for the real file on to Windows, then makes
+its changes to the running game in memory. The files on your disk stay as they are.
+
+[MODLOG.md](MODLOG.md) has the full working notes. It's written for people who want to know how the game works inside, but
+each section starts with a short summary.
+
+## Building it yourself
+
+You only need this if you want to change the mod's code.
+
+Install Visual Studio 2022 Build Tools (with C++ for x86), CMake and Ninja, then run:
 
 ```
 build.bat
 ```
 
-Output is `build\dinput8.dll`. SDL3 3.4.2 is downloaded on first configure, or point `-DSDL3_SRC=<path>` at a
-local source tree. `build.bat deploy` also copies the DLL to the parent folder, for a checkout placed inside the
-game folder.
+The result is `build\dinput8.dll`. The first build downloads SDL3 3.4.2, the library that handles controllers. If you
+already have its source code, give CMake `-DSDL3_SRC=<path>` when you first set up the build.
 
-`src/icons.bin` is prebuilt. `tools/make_icons.py` regenerates it from the icon pack.
+If your copy of this project sits inside the game folder, `build.bat deploy` also copies the finished file into the game.
 
-## How it works
-
-`dinput8.dll` is a proxy: it forwards DirectInput to the system DLL and patches the game in memory once Steam's
-loader has decrypted it. Nothing on disk changes. [MODLOG.md](MODLOG.md) holds the reverse-engineering notes
-and every address used.
+The button icons are already packed in `src/icons.bin`. To rebuild them from the original icon pack, use
+`tools/make_icons.py`.
 
 ## Credits
 
-- [SDL3](https://libsdl.org) for controller input, zlib license
-- Xbox and Nintendo button icons from [Free Input Prompts](https://juliocacko.itch.io/free-input-prompts)
-  by Julio Cacko, CC0
-- Reverse engineering and code written with Claude Code (Anthropic's Claude models), tested in game by the author
+- Controller support: [SDL3](https://libsdl.org), zlib license
+- Xbox and Nintendo button icons: [Free Input Prompts](https://juliocacko.itch.io/free-input-prompts) by Julio Cacko, CC0
+- The game was studied and the code written with Claude Code (Anthropic's Claude models), and tested in the game by the
+  author
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Second Sight belongs to its rights holders; this project ships none of its code or
-assets.
+The mod is under the MIT license, see [LICENSE](LICENSE). Second Sight belongs to its rights holders, and this project
+doesn't include any of its code or artwork.

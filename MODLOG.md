@@ -1,9 +1,34 @@
 # Second Sight mod log
 
+These are the working notes behind the mod: how the game works inside, what was changed and why, and which attempts
+failed. You don't need any of it to use the mod. The [README](README.md) covers that.
+
+Most sections start with a short summary marked **In short**. Everything below it is detail for anyone who wants to
+check the work or continue it.
+
+**Reading the details**
+
+- Numbers such as `0x5a4482` are addresses: the place in the game's memory where a piece of code or data sits. They only
+  match the Steam version named below.
+- A **patch** changes a few bytes of the game's code while it runs. A **hook** makes the game call the mod's code at a
+  certain point.
+- The **virtual screen** is an imaginary screen at a low resolution. The game draws its text and icons for that size, and
+  the mod enlarges the result to fit the real one.
+- `[V]` means it was seen working in the game. `[S]` means it was worked out from the game's code,
+  outside the game.
+- "User" is the mod's author, reporting what they saw while playing.
+- This is a diary, so later entries sometimes correct earlier ones. "Untested" means it was untested when the entry was
+  written. A later line often says how it turned out.
+
 Steam app 11550, `secondsight.exe` SHA-256 `b6402f7b…b637ba` (PE timestamp 2004-10-31, x86, base 0x400000, no ASLR).
 All addresses are for this build. Tags: [V] verified in game, [S] static analysis only.
 
 ## Route
+
+**In short:** The game's program file is encrypted on disk and only unlocks itself as it starts. The mod leaves that
+file alone. It takes the place of a Windows file the game loads anyway (`dinput8.dll`), waits until the game has
+unlocked itself, and then makes its changes in memory.
+
 - `.text` is SteamStub-encrypted on disk (`.bind` section). Analysis image = memory read from the running game
   (`scratchpad/ss_mem.bin`, flat, file offset = VA - 0x400000). Exe on disk is never modified.
 - Game loads `d3d9.dll` by full System32 path (0x64ab30), so a d3d9 proxy is impossible. `DINPUT8.dll` is a normal
@@ -17,12 +42,19 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - Backup: original cfg at `scratchpad/secondsight.cfg.orig` (only change: scr_fullscreen T->F, which the exe ignores).
 
 ## Config (exe side)
+
+**In short:** Where the game reads its own settings file, and which settings in that file it never looks at.
+
 - cfg loader 0x416120: `scr_width`->0x8724f4, `scr_height`->0x8724f8, `scr_hz`->0x8724fc (chosen values).
   WinMain 0x419d90 reads the same names into the live device values 0x872500 / 0x872504 / 0x872508.
   Getter 0x4051b0 cdecl(name, default)->char*. Calls for scr_*: 0x41615e, 0x416178, 0x416192, 0x419eb9, 0x419ed3, 0x419eed. [V]
 - `scr_fullscreen`, `MOUSE_X`, `MOUSE_Y`, `JOY_RELOAD`, `JOY_GUN_9`, `mouse_sens` in the shipped cfg are unknown to the exe.
 
 ## Render / UI
+
+**In short:** How the game sets up its picture, and how the wide view was made: by showing more at the sides instead
+of stretching. Text and icons are placed by counting pixels, which is why they shrink at high resolutions.
+
 - DXUT (2004). 0x41a0a0 calls DXUTFindValidDeviceSettings(out, in, match) 0x645a30, cdecl. Settings: +0x0C behavior
   flags (0x80), +0x10 W, +0x14 H, +0x30 Windowed, +0x40 Hz, +0x44 interval. Match options: +0x34 refresh, +0x38 interval
   (0 ignore / 1 preserve / 2 closest). Windowed and vsync overrides work. [V]
@@ -41,6 +73,10 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - Reference: ThirteenAG's fix is at `source/SecondSight.FusionFix/` in WidescreenFixesPack (pillarboxes the HUD via the insets).
 
 ## Input [S]
+
+**In short:** The PC version can't read a controller, but the console version's button handling is still inside it.
+The mod reads a modern controller and passes the buttons on to that old code.
+
 - DirectInput init 0x416c80; keyboard dev 0x8dd0fc (NONEXCLUSIVE|FOREGROUND), mouse dev 0x8dd100 (EXCLUSIVE|FOREGROUND). No joystick code.
 - Poll 0x53fba0 cdecl(): `u8 key[256]` 0x95aec0 (prev 0x95abc0), DIMOUSESTATE 0x95b648 (lX, lY +4, lZ +8, buttons +0xc).
 - Name table 0x891528, 12-byte `{name, value, textId}`; buttons at 0x891b28, axes at 0x891cc0 (X1=1, Y1=2, X2=3, Y2=4).
@@ -77,6 +113,10 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   ecx/edx if the original did (the exe was built with LTCG; callers of 0x4b2230 and 0x53fd00 were checked).
 
 ## Timing
+
+**In short:** How the game keeps time. Its speed is tied to its frame rate, and a number of effects would run slowly
+above 60 frames per second. An early version of the mod ran at up to 240. That was dropped later.
+
 - WinMain loop 0x41a230 -> DXUT render 0x646550 -> render callback 0x417720 (state 0x8dd2f8) -> 0x43e080 -> 0x43e020
   -> 0x43c310 (logic+draw) -> timeTickEnd 0x61c4f0 -> timeTickStart 0x61c1d0 (called at 0x43e06a) -> TimerUpdate 0x4243e0.
 - Stock timer: RDTSC / registry MHz computed in 24-bit x87, so seconds-since-boot is rounded to float; the quantum grows
@@ -95,6 +135,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   `rand % (N / tick)` at 0x4fc0f0, 0x4fcf58, 0x518cee may divide by zero on 0-tick frames; 15 fdiv by float tick; 13 sites special-case tick == 1.
 
 ## Status (2026-12-19)
+
+**In short:** Where the mod stood in its first days. Much of this has changed since.
+
 - [V] loader, resolution override (2560x1600@240 fullscreen, 1280x720 windowed), vsync, hor+ at title/menu,
   precise timer, 240 fps at exactly 60.0 ticks/s (ini `[Debug] Stats=1` logs this).
 - [S] gamepad rebuilt 2026-12-20 from static analysis only (menus via the console navigation path); untested in game.
@@ -105,12 +148,15 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - Not done: UI un-stretch/scale, the 31 gate fixes, the >= 2048 px artifact, any in-level testing.
 
 ## Gotchas
+
+**In short:** Traps met while building the mod, followed by early notes on the field of view, the PDA and the menus.
 1. Ghidra (REA) needs the PE EXECUTABLE flag and found few functions; capstone on the flat image is the reliable tool
    (dump everything once to a text file split at padding-aligned function starts, then grep it).
 2. CMake target must not be named `dinput8`, and its import lib must not be `dinput8.lib` (SDL links the system one).
 3. `WIN32_LEAN_AND_MEAN` drops `IUnknown`; the proxy signature uses `void*`.
 4. `python -I` hides user-site capstone; a script named `dis.py` shadows the stdlib module capstone imports.
 5. Python `open(p, 'w')` on Windows defaults to cp1252: pass `encoding='utf-8'` or a failed write truncates the file.
+
 - [S] FOV: culling frustum 0x442f40(camera, planes) (call 0x44a4f6) reads camera+0x374 itself, so the SetCamProj hook alone culled the level at the picture edges. Mod scales +0x374 around that call. Many other readers of +0x374 (world-to-screen helpers) still see the stock angle. Cutscenes (cinematic or script) are left unscaled. Untested.
 - [S] PDA pages: 0x5836b0 reads pad pressed bits directly: 0x300 (Back/Start) closes, 0x20000 (Esc) goes back a page (call 0x58378a). Mod adds Esc for B there. Untested.
 - [S] Menu gather 0x4b50c0: loops pads 0..3 by menu+0x3c bit mask; cursor flag is taken from screen menu+0x38, cursor position from the current screen; nine actions, masks at 0x921b28 (up, down, left, right, accept, back, 3 extras), timers at screen+0x7c, last held at screen+0x78. Front-end screens 0x4afbd0 / 0x4b0820 / 0x4b0da0 read pressed bits via 0x4a1540 (d-pad 4/8, face buttons, Esc).
@@ -118,6 +164,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - [S] Mod keeps cursor mode on for a menu with no pad-selectable item (pointer driven by the game's own cursor code, A = click). Untested. PadLog also traces callers of 0x53ef00 / 0x53ef40.
 
 ## Icon pack for non-PlayStation pads
+
+**In short:** The game only has pictures of PlayStation buttons. This is how the mod gets it to draw Xbox and Nintendo
+ones in the same places.
 
 - Inline icon codes are 0x0B plus a character. The renderer 0x611f70 takes the icon path when
   isdigit passes (call 0x6121a3) and `char - '1'` is below 9 (0x6121ba; the width pass has the
@@ -147,6 +196,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 ## FOV: second projection in the room renderer
 
+**In short:** Parts of each room are drawn separately, with their own viewing angle. They have to be widened as well,
+or they don't line up with the rest of the picture.
+
 - Room visibility is a portal flood (driver 0x43aa10, recursion 0x4385c0, clipper 0x4381f0).
   It projects portals with the matrix at [camera+0x20c] = view * projection, and the
   projection ([camera+0x204]) is the one SetCamProj builds, so it follows the FOV hook.
@@ -162,6 +214,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 ## FOV and fixed cameras
 
+**In short:** Some rooms are filmed by a fixed camera placed outside the walls. A wider view would show past the edge
+of the room, so the mod zooms these cameras in slightly, and the field of view setting leaves them alone.
+
 - Camera type is camera+0x218, set from the first field of the level's camera object
   (0x446fc0 -> 0x43ebc0). Logged in Isolation: 14 fixed room camera, 15 dynamic camera,
   0 first person, 24 stick-steered psi camera (0x5a88b0), 16 cinematic, 27 script cutscene,
@@ -175,6 +230,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 ## Title screen prompt
 
+**In short:** "Press SPACE key" was tiny at high resolutions. It is now a readable size, and says "Press START" when a
+controller is in use.
+
 - Front-end overlay 0x4a3580, state [0xa5bc88] == 1: "Press SPACE key" (text table +0x62bc),
   font 0x18 (0x610590), centred and 80% down the view ([0xa0a628] +0xc, +0x20), drawn by
   0x613130(x, y, text, colour, alpha) at 0x4a36f4. Fixed pixel size, so tiny at high
@@ -184,6 +242,10 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   until the first key press, so the title shows it from the start.
 
 ## Borderless, multisampling, anisotropic filtering (untested)
+
+**In short:** The first version of three display options: a borderless window, smoother edges (anti-aliasing, also
+called multisampling) and sharper surfaces at a distance (anisotropic filtering). It took more work, described in the
+next section.
 
 - DXUTDeviceSettings present parameters: +0x20 MultiSampleType, +0x24 quality, +0x28
   SwapEffect; match options +0x20 multisample, +0x24 swap effect.
@@ -196,6 +258,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   become anisotropic. The calls at 0x41602f/0x416061 set address modes U and V, not filters.
 
 ## Named textures
+
+**In short:** Where the game keeps the pictures for its menus, followed by two more rounds of getting the display
+options above to work.
 
 - Resource list 0x915a58, 24 bytes each, count [0x91974c]: +0 type (3 = named texture),
   +0xc name, +0x14 texture handle. Lookup by name 0x49f850; a fixed UI table at 0x87c950
@@ -223,6 +288,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 ## Pak files and UI textures
 
+**In short:** How the game packs its files, and an attempt at sharper artwork for the on-screen display. That artwork
+was dropped later.
+
 - pak\*.pak are "P4CK": header = magic, directory offset, directory size, names size;
   16-byte entries = name offset (from directory start), file offset, size, 0. 15083 files.
 - UI/HUD art is textures/misc/*.dds (508 files, mostly in storymem\l_52_stm.pak and
@@ -246,6 +314,10 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 ## Widescreen cutscenes, near plane, PDA volume (untested)
 
+**In short:** On a wide screen, things popped into view at the sides of cutscenes, and some objects could be seen
+through. This section has what was tried for both, and a first attempt at changing the PDA's volume sliders with a
+controller.
+
 - User report at 3840x2160, AA 8x, FOV 1.0, bars removed: characters and objects pop in at the
   sides in cutscenes, some things see-through in cutscenes, level still see-through in play.
 - Cutscenes (cinematic flag or script owner set) now take the fixed-camera zoom
@@ -267,6 +339,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 ## PDA volume (real cause), level caption scale (untested)
 
+**In short:** The first attempt at the PDA's volume sliders changed the wrong page. This one has the right page. The
+caption with the place and date in the bottom left is also enlarged now.
+
 - Previous PDA hook was on the wrong page (0x8aaa60 / 0x5824d0, never reached; no log lines).
   The PDA options page is 0x8aa960 (build 0x582a60, update 0x582c20 -> menu 0x4ba2f0), menu
   descriptor 0x87c830 with update 0x4ab7c0 (twin 0x4a9840 in descriptor slot 0x87c764).
@@ -278,6 +353,10 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   in cinematics from 0x585c90, a per-cutscene list with authored on/off times. Not changed.
 
 ## Cutscene shadow pop-in (untested)
+
+**In short:** In one cutscene, a woman's shadow suddenly appeared on a wall just before she came into the picture. The
+mod now gets her ready a moment early, so her shadow is there from the start. Several earlier attempts failed. This
+one was confirmed in the game, although it's still not known why the game leaves the shadow out.
 
 - Cinematic actors: table [0x9674b0], entries 0x28 bytes from +0x30 {start, end, ..., track +0x10,
   obj +0x14, actor +0x18}. Drawn by 0x585960 inside [start, end] when the visibility track
@@ -322,6 +401,10 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   from the next shown frame works. `ShadowLog` removed.
 
 ## Audio: quiet voices
+
+**In short:** Some voices were hard to hear. Speech in cutscenes followed the Sound slider instead of the Speech
+slider, and voices in levels faded too quickly with distance. Both were changed.
+
 - Volume: sliders 0..16 (music 0x87c5c0, sound 0x87c5c4, speech 0x87c5c8; defaults 6/8/10),
   gain = n/16, dB = 2000*log10 (0x64ce40). 0x60dea0(isSpeech) picks sound or speech. Samples
   flagged 0x4000 are speech. Gain is capped at 1, nothing can be boosted.
@@ -337,6 +420,10 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   that time the update is skipped and +0x8f cleared. Untested; may be a stock shadow.
 
 ## Right stick aim
+
+**In short:** Aiming with the right stick was twitchy, so it got its own, slower speed. It was later limited to aiming
+while locked on to a target.
+
 - User: aiming with the right stick is twitchy. Added [Gamepad] AimSpeed (0.4): stick look is
   scaled by it in first person (camera type 0) or while 0x5c5f30 (lock-on, calls hFlickX) ran
   since the last frame. Untested; which aim mode the user means is a guess.
@@ -347,6 +434,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   upscale tools removed. Earlier sections about them are history only.
 
 ## Left stick pointer, stick scrolling (untested)
+
+**In short:** Getting the left stick to move the pointer on the PDA and computer screens, and the right stick to
+scroll. It took several tries, because early versions also moved things they shouldn't, such as the camera.
 
 - Pointer readers of the mouse getters 0x53fd20/0x53fd60: menu gather 0x4b50c0 (calls 0x4b512a,
   0x4b5133; also reads pad axes 1, 2 via 0x53f100) and computer screens 0x5d10b0 (0x5d118d,
@@ -375,6 +465,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 ## Tutorial lines running off the screen (untested)
 
+**In short:** Long tutorial lines ran off the edge. Their line breaks were worked out for the full width of the real
+screen, but the text is drawn on the narrower virtual screen.
+
 - User: the possession tutorial (text table +0x45f8, set at 0x557525) trailed off the screen.
 - Tutorial lines: set by 0x62ffa0(text, ticks) / 0x62ffe0, wrapped once in 0x62fe80 to
   [0x872500] - 40, kept in two 512-byte buffers at 0x9f4700, drawn at x = 20 by 0x630080 from the
@@ -385,6 +478,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   0x63fb6c) wrap while drawing, inside the virtual screen, so they agree already.
 
 ## Camera judder: stock timer precision (untested in game)
+
+**In short:** The camera shook slightly while aiming and in cutscenes. The game's clock becomes less exact the longer
+the PC has been on, so some frames moved the game twice as far as others. The mod gives it a more exact clock.
 
 - User: camera shake or bobble when aiming or in cutscenes. Measured live (read-only, 15 s, PC up
   4.9 h, 240 Hz, borderless): every frame delta exactly 17.578 ms (9/512 s, the float step of
@@ -401,6 +497,11 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   mod touches climbing, animation or collision. Assumed stock, not compared with the mod off.
 
 ## Rumble, shadow size, brightness in a window
+
+**In short:** Three improvements: controller vibration, which the PC version works out but never sends to the
+controller, sharper character shadows, and a Brightness option that works in a window and can be changed with a
+controller.
+
 - Rumble: the player's own rumble (0x59da80, strength player+0x968, decay +0x96c per tick; hits taken 0x5dee30 with
   strength by weapon from 0x889f40, falls 0x59f720, explosions by distance 0x5185b0 / 0x51d450; own shots: see
   Firing below) is only sent when the profile flags [[player+0xdbc]+2] have both bits 0x30. Profiles have them (0xfc), but levels with flag
@@ -445,6 +546,11 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 
 ## Restored: carrying bodies (confirmed in game by the user: darts, carrying, dying while carrying, guards attacking)
 
+**In short:** The game still has the prompts, the animations and most of the code for carrying a knocked-out person,
+but it never offers it. The mod does, and repairs what was left unfinished: John's gun, doors, scenes that start while
+he carries someone, tranquilliser darts that killed instead of knocking out, and guards who wouldn't attack him from
+the side the body was on.
+
 `src/carry.cpp`. [S]: disassembly, and the built DLL run over a memory dump with stand-ins for level geometry and poses.
 
 - The game has prompts 0x272/0x273, handler 0x5a66d0, arrival 0x5bd640, body states 0x5da410 (struct from 0x5d9850), carried
@@ -471,6 +577,9 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
 - He stays down 30 s at least after a drop (stock 3 s, shared constant 0x7ccff0, so the two operands are redirected).
 
 ## Restored: radar, boss lines, John's remarks, lens rain, music dip, disconnect pause (radar confirmed in game by the user, the rest untested)
+
+**In short:** Features that are in the PC version but never switched on. Where nothing in the game says how something
+was meant to work, the mod's own choice is marked in bold.
 
 All in `src/restore.cpp` but the pause (`GamepadFrame`). [S] throughout: disassembly, and the built DLL run over a memory dump.
 
@@ -502,6 +611,9 @@ All in `src/restore.cpp` but the pause (`GamepadFrame`). [S] throughout: disasse
   once even when a second pad takes over.
 
 ## Patients' murmurs, projections through walls, game over menu, credits (confirmed in game by the user)
+
+**In short:** One more restored feature, the asylum patients who murmur to themselves, and three display fixes: the
+child's blue projections showing through walls, the game over menu, and the credits.
 
 [S]: disassembly, and the built DLL run over a memory dump; the projections with the game's own target switch, clear and depth mode on a
 real Direct3D device.
