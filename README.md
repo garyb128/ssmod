@@ -38,6 +38,15 @@ It's two files that you copy into the game folder. None of the game's own files 
 - **Your own settings** for camera speed, aiming speed while locked on, inverted up and down, and how far you have to
   push a stick before it reacts.
 
+### Easier grabs
+
+Grabbing a guard from behind is hard in the original. On any difficulty but Easy, guards notice John from about 1.7 metres
+away, even from behind. He has to be within 1.1 metres to grab them, and he can't do it while crouched. Two settings
+change that. Both are off until you turn them on:
+
+- **Longer reach** (`GrabRange`). Try 1.5 metres.
+- **Grabbing while crouched** (`GrabCrouched`). John stands up as part of the grab.
+
 ### Restored features
 
 These were left in the PC version but never used. Each one has its own setting in `ssmod.ini`.

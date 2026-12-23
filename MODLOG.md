@@ -544,6 +544,27 @@ controller.
   buzz only when pumped, does not either: the motor kept going until the game was back in front. The stop in bbd2c0d sat in
   MergeGamepad and never ran. It is now in the handler, at the sound pause call 0x416f84.
 
+## Grabbing from farther away and while crouched (untested in game)
+
+**In short:** Grabbing a guard from behind was hard because guards notice John from farther away than he can reach, and
+because the game doesn't look for anyone to grab while he's crouched. Both can now be changed. A grab the original
+wouldn't have offered is only allowed if nothing is in the way.
+
+`GrabInit` in `src/carry.cpp`, settings `[Game] GrabRange`, `GrabCrouched`; works with CarryBodies on or off. [S]: disassembly, and the
+built DLL run over a memory dump with the game's own animations, sweeps and collision lists; walls and floors made up.
+
+- Offer: action 0x19 by the loop 0x5a44b0-0x5a467b. Distance 0x5a459d (squared, constant 0x7ccfb4 has 17 users, so the operand is
+  redirected), crouched or crawling 0x5a4488 (0x41; now 0x40, crawling only). The 45 and 70 degree and 0.1 m tests stay.
+- Why it was hard: guards sense John from 1.65-1.87 m all round (1.10-1.22 on Easy) whether he crouches or not, and the game offers no
+  grab during the 36 frames in which he stands up.
+- MayGrab (0x5a465a) lets through whatever the original offers. Anything new must have a free way to the spot 0.75 m behind the man
+  (0x5802d0, people left out; a wall stops John's glide and then the man is pulled through it) and must not replace a nearer man.
+  It also refuses a gap in the floor on the way (0x57e810, every eighth of it), and any moment when John's glide 0x146 may not
+  interrupt what he is doing (0x430610), such as getting up from a crawl (0xe8, 44 frames): only the man would have moved.
+- Press: 0x5bd440. It never cleared the crouch flag, so John would have stayed 1.0 m tall while holding; the mask at 0x5bd618 now does.
+- He always gets there in 9 frames: 2.8 m/s from 1.14 m, 5.2 from 1.5, 7.2 from 1.8 (the most the setting allows).
+- Fault of the original, removed with either setting: 0x5a2315 makes a man lying in reach the target of a grab offered for another.
+
 ## Restored: carrying bodies (confirmed in game by the user: darts, carrying, dying while carrying, guards attacking)
 
 **In short:** The game still has the prompts, the animations and most of the code for carrying a knocked-out person,

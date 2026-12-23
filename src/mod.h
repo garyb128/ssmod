@@ -18,6 +18,8 @@ struct Config {
     bool skipCutscenes; // cutscenes can be skipped on first viewing too
     bool removeLetterboxing; // no black bars during cutscenes and on the pause screen
     bool skipIntro; // no publisher/developer logo movies at startup
+    float grabRange;   // how far behind a man John can grab him, in metres; up to 1.14 = stock
+    bool grabCrouched; // he can do it while crouched too
     bool uiStats;  // log 2D batch statistics per call site
     bool pad, invertY, rumble, padLog; // gamepad on/off, inverted look, vibration, [Debug] PadLog
     bool pauseOnDisconnect;       // open the pause menu when the pad in use goes away
@@ -55,3 +57,4 @@ void InputInit();
 void UiInit();
 void RestoreInit();
 void CarryInit();
+void GrabInit();

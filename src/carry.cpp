@@ -22,7 +22,9 @@ static bool MayCarry(Ptr who) {
     int kind = *(short *)(who + 0x18e);
     return kind >= 0 && kind < 0x100 && memchr(kinds, kind, sizeof kinds) && (I(who, 0x8e8) == 1 || I(who, 0x8e8) == 0x100 /* gang */) && !(I(who, 0x18) & 8 /* dead */);
 }
-static int __cdecl hUnconscious(Ptr obj) { return ((int(__cdecl *)(Ptr))0x47c790)(obj) && MayCarry(At(obj, 0xbc)); }
+static int __cdecl hUnconscious(Ptr obj) { // GrabCrouched lets the search run while John is crouched: no lifting then
+    return ((int(__cdecl *)(Ptr))0x47c790)(obj) && MayCarry(At(obj, 0xbc)) && !(I(Player(), 0x10) & 1);
+}
 
 // ---- tranquilliser darts -----------------------------------------------------
 // The dart gun's drug (0x32) kills: the man becomes a corpse object that nobody can carry. The game also has
@@ -247,4 +249,68 @@ void CarryInit() {
     JumpTo(0x5a7be3, {0xa1, 0x08, 0x02, 0x97, 0}, hUseDoor);
     JumpTo(0x485a7e, {0x8b, 0x86, 0x74, 0x0a, 0}, hDrug);
     JumpTo(0x5a4681, {0x8b, 0x9c, 0x24, 0x98, 0}, hOffer);
+}
+
+// ---- grabbing a man from behind ----------------------------------------------
+// Settings of its own ([Game]), with or without the rest of this file. The game offers it within 1.14 m and to a
+// standing John only, while guards sense him from about 1.7 m (1.1 on Easy).
+static float g_grabReach = 1.3f; // metres, squared; this is the game's own
+
+// The game's angle and height tests are passed. Whatever it would not have offered itself has to pass these too.
+static int __cdecl MayGrab(int *action, Ptr man) {
+    Ptr p = Player(), floor = At(At(At(p, 0x20), 0xbc), 0xc68);
+    auto apart = [p](Ptr o) {
+        float x = F(o, 0xa0) - F(p, 0x144), y = F(o, 0xa4) - F(p, 0x148), z = F(o, 0xa8) - F(p, 0x14c);
+        return x * x + y * y + z * z;
+    };
+    float d = apart(man);
+    if (!(I(p, 0x10) & 1)) {
+        if (d <= 1.3f) return 1;
+    } else if (!floor || floor[8] & 0x60) return 0; // too low to stand up, as for the crouch button (0x5a4d6b)
+    // He may be in a movement the glide cannot interrupt, such as getting up from a crawl: then only the man would move.
+    if (!((int(__cdecl *)(Ptr, int))0x430610)(At(p, 0x20), 0x146)) return 0;
+    if (*action == 0x19 && apart(Mem<Ptr>(0x97020c)) <= d) return 0; // the last one found wins, so not over a nearer one
+    // John glides to a spot behind him. A wall on the way would stop John, and the man be pulled through it.
+    float yaw = F(man, 0xac) * 0.01745329f, hit[64];
+    float spot[3] = {F(man, 0xa0) - 0.75f * sinf(yaw), F(man, 0xa4), F(man, 0xa8) - 0.75f * cosf(yaw)};
+    for (float t = .125f; t < 1.2f; t += .125f) { // nor over a gap: he would fall into it
+        float at[3] = {F(p, 0x144) + (spot[0] - F(p, 0x144)) * t, F(p, 0x148) + (spot[1] - F(p, 0x148)) * t, F(p, 0x14c) + (spot[2] - F(p, 0x14c)) * t};
+        if (((float(__cdecl *)(float *, float, float, Ptr *, Ptr *, int, int))0x57e810)(at, .5f, .5f, nullptr, nullptr, 0, 0) < at[1] - .5f) return 0;
+    }
+    return !(((int(__cdecl *)(int, float *, float *, float, int, int, float *, int, int))0x5802d0)(
+        -1, &F(p, 0x144), spot, F(p, 0x11c) /* standing height */, I(p, 0x13c), 0, hit, 1, 8) & 0xe);
+}
+static const uintptr_t kGrab = 0x5a4661, kNoGrab = 0x5a466d;
+__declspec(naked) static void hGrab() { // replaces: mov edx, [esp+94h]
+    __asm {
+        push esi
+        push dword ptr [esp + 98h] // [esp+94h] before the push above
+        call MayGrab
+        add esp, 8
+        mov edx, [esp + 94h]
+        test eax, eax
+        jz no
+        jmp kGrab
+    no:
+        jmp kNoGrab
+    }
+}
+
+void GrabInit() {
+    bool farther = g_cfg.grabRange > 1.1402f, crouched = g_cfg.grabCrouched;
+    if (!farther && !crouched) return;
+    if (!Check(0x5a4488, {0x83, 0xe0, 0x41}) || !Check(0x5a459d, {0xd8, 0x1d, 0xb4, 0xcf, 0x7c, 0}) || !Check(0x5a465a, {0x8b, 0x94, 0x24, 0x94, 0, 0, 0}) ||
+        !Check(0x5bd616, {0x81, 0xe1, 0x5f, 0xfe, 0xff, 0xff}) || Mem<uint8_t>(0x5a2315) != 0x90 && !Check(0x5a2315, {0x89, 0x35, 0x0c, 0x02, 0x97, 0}))
+        return;
+    if (farther) {
+        g_grabReach = fminf(g_cfg.grabRange, 1.8f); // as far as it was tried: John then glides at 7 m/s
+        g_grabReach *= g_grabReach;
+        Set(0x5a459f, &g_grabReach);
+    }
+    if (crouched) {
+        Set<uint8_t>(0x5a448a, 0x40);    // the search is still off while he crawls
+        Set<uint8_t>(0x5bd618, 0x5e);    // the grab ends the crouch as it ends the other stances
+    }
+    for (int i = 0; i < 6; i++) Set<uint8_t>(0x5a2315 + i, 0x90); // as above: a man lying near would be grabbed in his place
+    JumpTo(0x5a465a, {0x8b, 0x94, 0x24, 0x94, 0}, hGrab);
 }

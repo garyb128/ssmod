@@ -100,6 +100,8 @@ static void LoadConfig() {
     g_cfg.skipCutscenes = I("Game", "SkipCutscenes", 1) != 0;
     g_cfg.removeLetterboxing = I("Game", "RemoveLetterboxing", 1) != 0;
     g_cfg.skipIntro = I("Game", "SkipIntro", 1) != 0;
+    g_cfg.grabRange = F("Game", "GrabRange", "1.14");
+    g_cfg.grabCrouched = I("Game", "GrabCrouched", 0) != 0;
     g_cfg.pad = I("Gamepad", "Enabled", 1) != 0;
     g_cfg.invertY = I("Gamepad", "InvertY", 0) != 0;
     g_cfg.rumble = I("Gamepad", "Rumble", 1) != 0;
@@ -134,6 +136,7 @@ static void TryPatch() {
     InputInit();
     UiInit();
     RestoreInit();
+    GrabInit();
 }
 
 static BOOL(WINAPI *oGetVersionExA)(LPOSVERSIONINFOA);
