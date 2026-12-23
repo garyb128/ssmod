@@ -31,6 +31,7 @@ static int __cdecl hUnconscious(Ptr obj) { // GrabCrouched lets the search run w
 // a drug that makes him pass out (0x30), which no gun uses. So he passes out, and dies when he would wake up:
 // he still never gets up again, and scripts and statistics still get their death.
 constexpr int kDarted = 0x132; // drug kind, +0xa74: passed out from 0x32
+constexpr int kKnocked = 0x133; // the same for a man knocked out from behind, see hKnockOut
 static int __cdecl DrugKind(Ptr who) {
     int &kind = I(who, 0xa74);
     if (kind != 0x32 || !MayCarry(who)) return kind;
@@ -46,11 +47,31 @@ __declspec(naked) static void hDrug() { // replaces: mov eax, [esi+0a74h]
         jmp kDrugBack
     }
 }
+// Knocking out the man John holds from behind does 99999 damage when its animation ends (0x48d58e): a corpse again.
+// Whoever survives that sleeps for 60 to 90 seconds, so he is spared, and gets the same blow when he would wake up.
+static void Blow(Ptr hit) { ((void(__cdecl *)(Ptr))0x5e0640)(hit); }
+static void __cdecl hKnockOut(Ptr hit) {
+    Ptr who = At(At(hit, 0), 0xbc);
+    if (MayCarry(who)) I(who, 0xa74) = kKnocked;
+    else Blow(hit);
+}
 static void __cdecl hWake(Ptr who, int stage) { // his time is up, or somebody rouses him
-    if (I(who, 0xa74) != kDarted) return ((void(__cdecl *)(Ptr, int))0x424500)(who, stage);
-    char hit[0x5c]; // as for a second dart while he lies there (0x48abd5)
+    int how = I(who, 0xa74);
+    char hit[0x5c];
     ((void(__cdecl *)(void *))0x5dedb0)(hit);
     At(hit, 0) = At(who, 0);
+    if (how == kKnocked) { // as at 0x48d558
+        At(hit, 4) = At(hit, 8) = At(Player(), 0x20);
+        I(hit, 0x14) = I(hit, 0x18) = I(hit, 0x58) = I(who, 0xa74) = 0;
+        F(hit, 0x1c) = 99999;
+        I(hit, 0x40) = 2;
+        I(who, 0x24) |= 0x20000; // knocked out: counted apart from kills
+        Blow(hit);
+        if (F(At(who, 0), 0x208) <= 0) return;
+        I(who, 0x24) &= ~0x20000; // a script protects him
+    }
+    if (how != kDarted) return ((void(__cdecl *)(Ptr, int))0x424500)(who, stage);
+    // as for a second dart while he lies there (0x48abd5)
     At(hit, 4) = ((Ptr(__cdecl *)(Ptr))0x416600)(who + 0xa78); // who shot him
     I(hit, 0x18) = I(who, 0xa74) = 0x32;
     I(who, 0x24) |= 0x20000; // by a drug: counted apart from kills
@@ -228,7 +249,7 @@ void CarryInit() {
     struct { uintptr_t at, old; void *fn; } calls[] = {
         {0x546018, 0x5a0900, hPlayerUpdate}, {0x5c0f06, 0x5b33c0, hCanRedraw}, {0x52d9ee, 0x57a8f0, hWeaponsOff},
         {0x5c19c6, 0x5c1820, hFirstPerson}, {0x5a44c7, 0x47c790, hUnconscious}, {0x48ee57, 0x424500, hWake},
-        {0x47e747, 0x42ea30, hLying}, {0x5f4471, 0x439730, hBlow}};
+        {0x47e747, 0x42ea30, hLying}, {0x5f4471, 0x439730, hBlow}, {0x48d58e, 0x5e0640, hKnockOut}};
     // All of it or nothing: half of it can crash.
     for (auto &c : calls)
         if (Mem<uint8_t>(c.at) != 0xe8 || c.at + 5 + Mem<int>(c.at + 1) != c.old) return Log("PATCH SKIPPED: carrying bodies, %x", c.at);

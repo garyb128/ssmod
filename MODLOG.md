@@ -560,7 +560,7 @@ the Steam file; `.text` differs from the unlocked Steam code in 274 bytes. The w
 - GOG's code sits in padding at 0x4027c3-0x402c3f, its scratch float at 0x8c8fd1 (used by nothing else).
 - GOG's `dinput8.dll` ("GOG.com Input wrapper", settings in dixi.ini) turns a controller into keys and mouse. The mod takes its place.
 
-## PDA, lock-on crosshair and power effects on wide screens (offline tests only so far)
+## PDA, lock-on crosshair and power effects on wide screens (PDA confirmed in game by the user, the rest offline tests only so far)
 
 **In short:** On a wide screen the PDA, the gun's lock-on crosshair, the marker on a psychic power's target and the
 Telekinesis glow were still stretched. GOG had corrected their shape, but made all except the PDA too big. The mod now
@@ -637,7 +637,7 @@ built DLL run over a memory dump with the game's own animations, sweeps and coll
 - He always gets there in 9 frames: 2.8 m/s from 1.14 m, 5.2 from 1.5, 7.2 from 1.8 (the most the setting allows).
 - Fault of the original, removed with either setting: 0x5a2315 makes a man lying in reach the target of a grab offered for another.
 
-## Restored: carrying bodies (confirmed in game by the user: darts, carrying, dying while carrying, guards attacking)
+## Restored: carrying bodies (confirmed in game by the user: darts, knocking out from behind, carrying, dying while carrying, guards attacking)
 
 **In short:** The game still has the prompts, the animations and most of the code for carrying a knocked-out person,
 but it never offers it. The mod does, and repairs what was left unfinished: John's gun, doors, scenes that start while
@@ -663,6 +663,13 @@ the side the body was on.
   (0x485a7e) sends the kinds that can be carried down the 0x30 branch and marks them 0x132 in +0xa74; hWake (0x48ee57, time is up)
   kills them as a second dart would (0x48abd5), so scripts still get their death. The weapon table is left alone: level code
   compares with 0x32 (0x557ab7, 0x5598b6). A body hit takes about 7 s to work, a head hit is immediate.
+- **Knocked out from behind** (reported in game): the man couldn't be picked up, because he was dead. With a man held, the game has
+  three actions: 0x1c shoves him away (he lies for 5-8 s, and can be picked up), 0x1d lets go, 0x1e knocks him out (0x5a68e0,
+  animations 0x157/0x158). When that animation ends, 0x48d58e does 99999 damage and marks it as "knocked out" (0x20000 in +0x24), which
+  only the statistics see. The code after it lets a survivor sleep for 60-90 s (times 0xa2bf6c, by difficulty). hKnockOut spares the
+  men who can be carried and marks them 0x133 in +0xa74; hWake gives them that same blow when the sleep ends, so scripts and statistics
+  still get their death. If a script protects the man (event 1 answers -1), he wakes up, as in the original. Offline test on both
+  versions: 1.4.1 dead after 20 frames and nothing offered, now offered, carried, put down and offered again. Confirmed in game by the user.
 - **Guards held back** (seen in game): their "comrade in my way" test 0x47e630 skips only men in a lying pose (0x47e747), and the poses
   on John's shoulder (0x175..0x17c) are not marked as one: no shot from 12 of 24 sides, no blow from 10. hLying says he lies.
   Punches and kicks count only if they meet their target first (0x5f4471), and the carried man took half: hBlow adds 0x200, the
