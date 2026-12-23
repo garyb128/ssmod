@@ -27,6 +27,8 @@ It's two files that you copy into the game folder. None of the game's own files 
 ### Controller
 
 - **Works with most controllers**, including Xbox, PlayStation, Switch Pro, Steam Deck and Steam Controller.
+- **Controllers can be connected, switched off and swapped while you play.** If several are connected, the game follows
+  the one you're using.
 - **The buttons are laid out as in the console versions**, and prompts show the icons for your controller (Xbox, Nintendo
   or PlayStation).
 - **Menus, level select and the PDA all work from the controller**, including the Brightness and Mouse Sensitivity

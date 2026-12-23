@@ -7,7 +7,7 @@ struct PadState {
     uint32_t buttons;     // bit n = SDL_GamepadButton n
 };
 
-// Fills st from the first connected gamepad. Returns false (st zeroed) when none is connected, and once when the one in use goes.
+// Fills st from the gamepad last used. Returns false (st zeroed) when none is connected, and once when the one in use goes.
 bool PadPoll(PadState &st, float deadzone);
 void PadRumble(float low, float high, unsigned ms);
 // Button labelling of the connected pad: 0 = Xbox style, 1 = PlayStation, 2 = Nintendo.

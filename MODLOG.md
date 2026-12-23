@@ -544,6 +544,22 @@ controller.
   buzz only when pumped, does not either: the motor kept going until the game was back in front. The stop in bbd2c0d sat in
   MergeGamepad and never ran. It is now in the handler, at the sound pause call 0x416f84.
 
+## Swapping controllers while playing (reconnecting confirmed in game by the user, switching between two controllers untested)
+
+**In short:** A wireless controller that switched off and on again stayed dead until the game was restarted, because
+Windows never announces it: only its receiver counts as a device, and that stays plugged in. With several controllers
+connected, only the first one worked. The mod now watches for controllers itself and follows the one being used.
+
+All in `src/pad.cpp`. Run with the real pad.cpp and SDL against a stand-in XInput1_4.dll: 5 of 19 checks passed before, all 21 now.
+
+- SDL 3.4.2 looks for controllers only after a HID arrival or removal (CM_Register_Notification, WM_DEVICECHANGE + 0.3 s and 2 s). Its
+  XInput polling thread runs only if its message window is missing. Steam gives a pad behind a receiver its XInput slot without either.
+- WatchSlots: XInputGetCapabilities on one of the four slots every 100 ms (about 0.15 ms each); a change calls SDL's own
+  WINDOWS_RAWINPUTEnabledChanged, which only marks the device list as out of date. Both names are SDL internals: check them when SDL is updated.
+  The new look takes up to 0.1 s, once per change.
+- All pads are open. A press or a stick past half takes over if the pad in use has been at rest for a second, so that one controller
+  seen as two pads (its own and an emulated one) does not swap on every press.
+
 ## Grabbing from farther away and while crouched (untested in game)
 
 **In short:** Grabbing a guard from behind was hard because guards notice John from farther away than he can reach, and
