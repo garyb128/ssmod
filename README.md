@@ -82,8 +82,8 @@ On from the start:
 
 ## What you need
 
-- The **Steam or GOG version** of Second Sight. If the mod finds a different version, it leaves the
-  game alone. The original disc release hasn't been tested.
+- The **Steam or GOG version** of Second Sight. The original disc release isn't supported: it's a
+  different build of the game, locked by its StarForce copy protection.
 - **Windows.** The mod hasn't been tested on Linux or Steam Deck, where Steam runs Windows games through Proton. If you
   want to try it there, add this to the game's launch options in Steam: `WINEDLLOVERRIDES="dinput8=n,b" %command%`
 

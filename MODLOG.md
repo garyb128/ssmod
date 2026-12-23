@@ -562,6 +562,17 @@ the Steam file; `.text` differs from the unlocked Steam code in 274 bytes. The w
 - GOG's code sits in padding at 0x4027c3-0x402c3f, its scratch float at 0x8c8fd1 (used by nothing else).
 - GOG's `dinput8.dll` ("GOG.com Input wrapper", settings in dixi.ini) turns a controller into keys and mouse. The mod takes its place.
 
+## Original disc release (not supported)
+
+**In short:** The disc holds the same game data but a different build of the program, encrypted by StarForce. None of the
+addresses in these notes fit it, and its code can't be read without breaking the copy protection, so the mod doesn't support it.
+
+Looked at from the installer's archive on disc 1 (November 2004), nothing installed or run. [S]
+
+- `secondsight.EXE` 3,945,472 bytes, MD5 `c1afcee1...ddaecd`, sections `.sforce3` / `.brick`, with StarForce's `secondsight.dll` (2004-11-05).
+- Another layout: the first section, where the code should be, is 0x348000 long (Steam 0x3ca000), and the resources are at 0x43f4000 (Steam 0x451f000).
+- 285 game files on the disc are identical to GOG's. The only others are the program, its StarForce files, the cfg and the DirectX setup.
+
 ## Swapping controllers while playing (reconnecting confirmed in game by the user, switching between two controllers untested)
 
 **In short:** A wireless controller that switched off and on again stayed dead until the game was restarted, because
