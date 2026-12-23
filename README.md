@@ -77,6 +77,7 @@ On from the start:
 
 - Skips the company logos when the game starts.
 - Lets you skip cutscenes the first time you see them.
+- Closes the game properly if you quit during a movie or a loading screen. The original could keep running unseen.
 - The Speech volume slider now also affects the voices you hear during levels.
 - The volume sliders on the PDA can be changed with a controller.
 - The title screen prompt is a readable size and names the right button.

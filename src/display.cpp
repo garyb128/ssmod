@@ -406,6 +406,23 @@ __declspec(naked) static void hActorUpdate() {
     }
 }
 
+// The game's wait for its window to be the active one, called on every frame of a movie or a loading
+// screen. The original throws the quit message away, so a game closed there kept running unseen.
+static void __cdecl hWaitActive() {
+    auto &active = Mem<volatile uint8_t>(0x87250c);
+    Mem<uint8_t>(0x8dd118) = 1; // read by the window procedure
+    do {
+        MSG msg;
+        if (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) TerminateProcess(GetCurrentProcess(), 0); // nothing to save here
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+        if (!active) Sleep(50);
+    } while (!active);
+    Mem<uint8_t>(0x8dd118) = 0;
+}
+
 void DisplayFrame() {
     if (g_cfg.widescreen && ScreenW() > 0 && ScreenH() > 0) {
         g_aspect = (float)ScreenW() / ScreenH();
@@ -596,6 +613,8 @@ void DisplayInit() {
         // That buffer is made with "discard" on: its contents may go when another one is bound in between.
         PatchBytes(0x417667, {0x6a, 0x01}, {0x6a, 0x00});
     }
+
+    JumpTo(0x417320, {0x83, 0xec, 0x1c, 0x55, 0x8b, 0x2d, 0x74, 0xb3, 0x7c, 0x00}, hWaitActive);
 
     // Options-menu mode filter (5 hard-coded 4:3/5:4 sizes, 60-85 Hz): accept every mode.
     PatchBytes(0x4171b0, {0x8b, 0x44, 0x24, 0x0c, 0x83, 0xf8}, {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3});

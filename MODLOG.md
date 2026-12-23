@@ -577,6 +577,18 @@ gives them the right shape and the size they have at 4:3, on both versions.
 - With Widescreen=0 all four stay as the original has them, on GOG too.
 - 0x4a16ae / 0x4a16df (4/3 in the front end's own camera) is left alone; GOG leaves it too.
 
+## Game left running after closing it during a movie (offline tests only so far)
+
+**In short:** Closing the game while a movie or a loading screen was showing left it running without a window. That is a
+fault of the original game, and the mod made it cost a whole processor core. The game now closes properly.
+
+Found in a GOG process left over from a launch that was closed during the logo movie (trailers/stngf). [V in that process]
+
+- 0x417320 waits until the window is the active one (flag 0x87250c), pumping messages. Callers: movie player 0x62fce9, loading screen 0x6162f0.
+  Closing the window clears the flag and posts WM_QUIT; the loop takes WM_QUIT like any other message, so it waits for good.
+- SDL's joystick thread meanwhile spins once a controller has come or gone, until the main thread polls again.
+- `hWaitActive` replaces the loop and ends the process on WM_QUIT. In the offline test 1.4.0 never exits on either version, the new build does.
+
 ## Original disc release (not supported)
 
 **In short:** The disc holds the same game data but a different build of the program, encrypted by StarForce. None of the
