@@ -671,13 +671,14 @@ him from the side the body was on.
     made again where he comes to rest, if he had one: men killed by others never do.
   - He faded 30 s after his death, even in plain view (0x5daa46), or 30 s after he was last on screen (0x5daa05). Both are now
     **120 s**, for every body, and start again when he is put down.
-  - Whoever dies while the physics throw him about (psi blast, explosion, telekinesis) stays frozen as he fell, in a pose of his own
-    (0x51d + slot, copied at 0x5dae13). Telekinesis (0x489340) lets go of a man into the very state a psi blast puts him in
-    (0x488de0). What kills him in the air only marks him (0x482419), and he dies once he lies still. A dead body that is thrown again
-    (0x5d9ac0) ends in the same pose. The search (0x5a21f0) and the walk to him (0x5a6530) only know the lying poses, so he was never
-    offered: found in the user's log. hPose lets him through, and hSetOff turns him face down or face up as John sets off, by the test
-    the game uses for thrown men who live (0x4891be); face down if he wasn't drawn in the last frame, because his joints are out of
-    date then. Until John sets off he lies as he fell. Sideways, both poses put his hips where the object is, so he does not slide.
+  - Whoever dies while the physics throw him about (psi blasts 0x520942 and 0x4eef9b, telekinesis 0x489968; nothing else does it, not
+    even explosions) stays frozen as he fell, in a pose of his own (0x51d + slot, copied at 0x5dae13). Telekinesis (0x489340) lets go
+    of a man into the very state a psi blast puts him in (0x488de0). What kills him in the air only marks him (0x482419), and he dies
+    once he lies still. A dead body that is thrown again (0x5d9ac0) ends in the same pose. The search (0x5a21f0) and the walk to him
+    (0x5a6530) only know the lying poses, so he was never offered: found in the user's log. hPose lets him through, and hSetOff turns
+    him face down or face up as John sets off, by the test the game uses for thrown men who live (0x4891be); face down if he wasn't
+    drawn in the last frame, because his joints are out of date then. Until John sets off he lies as he fell. Sideways, both poses put
+    his hips where the object is, so he does not slide.
   - Not so in height: in that pose his hips are 1.155 m above the spot where the game has him, so the spot is a metre under the floor.
     John would walk to it, and the body would sink into the floor. OntoFloor puts it on the floor (0x57e810) and draws him where he
     was, as the game does for those who get up again (0x42e6d3). With no floor within half a metre below his hips he lies on

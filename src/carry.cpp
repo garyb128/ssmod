@@ -58,8 +58,8 @@ static Ptr __cdecl hDies(Ptr man) {
 static bool MayLift(Ptr obj) {
     return Dead(obj) ? (I(At(obj, 0xbc), 4) & kOurs) && !I(At(obj, 0xbc), 0x4c) /* lies there */ && !(I(Player(), 0x10) & 1) : hUnconscious(obj);
 }
-// A psi blast, an explosion or a throw leaves him frozen as he fell, in a pose of his own (0x51d and up, one for each of
-// the ten bodies). The walk to him and the lift only know the lying poses, so he is turned into one as John sets off.
+// A psi blast or telekinesis leaves him frozen as he fell, in a pose of his own (0x51d and up, one for each of the ten
+// bodies). The walk to him and the lift only know the lying poses, so he is turned into one as John sets off.
 static bool Limp(int pose) { return pose >= 0x51d && pose < 0x527; }
 // In that pose his hips are 1.155 m above the spot where the game has him, so that spot is a metre under the floor. Put it
 // on the floor and draw him where he was, as the game does for those who get up again (0x42e6d3).
