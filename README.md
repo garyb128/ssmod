@@ -1,6 +1,6 @@
 # ssmod
 
-A mod that makes the Steam version of **Second Sight** (2004, Free Radical Design) work properly on a modern PC.
+A mod that makes the Steam and GOG versions of **Second Sight** (2004, Free Radical Design) work properly on a modern PC.
 
 Without it, the game stretches its picture on wide screens, draws its on-screen text tiny at high resolutions, and
 doesn't support controllers at all. The mod fixes those problems, and brings back a few features that are still in the
@@ -82,16 +82,20 @@ On from the start:
 
 ## What you need
 
-- The **Steam version** of Second Sight. If the mod finds a different version, it leaves the game alone.
+- The **Steam or GOG version** of Second Sight. If the mod finds a different version, it leaves the
+  game alone. The original disc release hasn't been tested.
 - **Windows.** The mod hasn't been tested on Linux or Steam Deck, where Steam runs Windows games through Proton. If you
   want to try it there, add this to the game's launch options in Steam: `WINEDLLOVERRIDES="dinput8=n,b" %command%`
 
 ## Installing
 
 1. Download `ssmod-<version>.zip` from the [Releases](../../releases) page.
-2. Open the game folder. In Steam, right-click the game, then choose **Manage** and **Browse local files**.
-3. Copy `dinput8.dll` and `ssmod.ini` from the zip into that folder, next to `secondsight.exe`.
-4. If you play with a controller, turn Steam Input off for this game, or set it to a plain gamepad layout. With a
+2. Open the game folder. In Steam, right-click the game, then choose **Manage** and **Browse local files**. The GOG
+   version is usually in `C:\GOG Games\Second Sight`.
+3. On the GOG version only: rename the `dinput8.dll` that's already there to `dinput8-gog.dll`, so you can go back to it.
+   It adds GOG's own controller support, which the mod replaces.
+4. Copy `dinput8.dll` and `ssmod.ini` from the zip into that folder, next to `secondsight.exe`.
+5. If you play with a controller on Steam, turn Steam Input off for this game, or set it to a plain gamepad layout. With a
    keyboard and mouse layout, every button press would count twice.
 
 To change a setting, open `ssmod.ini` in Notepad, edit it, save it and restart the game. Every setting is explained in the
@@ -99,7 +103,8 @@ file.
 
 ## Uninstalling
 
-Delete `dinput8.dll`, `ssmod.ini` and `ssmod.log` from the game folder.
+Delete `dinput8.dll`, `ssmod.ini` and `ssmod.log` from the game folder. On the GOG version, then rename `dinput8-gog.dll`
+back to `dinput8.dll`.
 
 ## If something goes wrong
 

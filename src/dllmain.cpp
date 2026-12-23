@@ -126,11 +126,26 @@ static void LoadConfig() {
 static const uint8_t kSig[] = {0x68, 0x38, 0xC4, 0x7C, 0x00, 0x68, 0x28, 0xC4, 0x7C, 0x00};
 static bool g_patched;
 
+// GOG sells the same build without encryption, but with about 30 small edits in the code. These four
+// clash with the mod, so the original bytes go back. The rest is replaced by the mod or does no harm.
+static void UndoGogEdits() {
+    if (Mem<uint8_t>(0x62fa43) != 0xe9) return; // Steam
+    Log("GOG version");
+    // Movie clock in raw counter ticks; the mod's timer counts in seconds, so no movie would advance.
+    PatchBytes(0x62fa43, {0xe9, 0xfc, 0x2d, 0xdd, 0xff, 0x90, 0x90}, {0xdc, 0x8c, 0x24, 0xd8, 0x00, 0x00, 0x00});
+    // Depth buffer of 8192x8192 at any resolution: 2 GB with 8x anti-aliasing.
+    PatchBytes(0x417670, {0xb8, 0x00, 0x20, 0x00, 0x00}, {0xe8, 0x5b, 0xb9, 0xff, 0xff});
+    PatchBytes(0x417680, {0xb8, 0x00, 0x20, 0x00, 0x00}, {0xe8, 0x4b, 0xb9, 0xff, 0xff});
+    // Widescreen at one of the places DisplayInit changes.
+    PatchBytes(0x44975b, {0xe9, 0xe4, 0x93, 0xfb, 0xff, 0x90}, {0xd8, 0x0d, 0x70, 0xcc, 0x7c, 0x00});
+}
+
 static void TryPatch() {
     if (g_patched || memcmp((void *)0x416120, kSig, sizeof kSig)) return;
     g_patched = true;
     LoadConfig();
     Log("game code decrypted; applying patches");
+    UndoGogEdits();
     TimingInit();
     DisplayInit();
     InputInit();

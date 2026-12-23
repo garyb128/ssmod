@@ -544,6 +544,24 @@ controller.
   buzz only when pumped, does not either: the motor kept going until the game was back in front. The stop in bbd2c0d sat in
   MergeGamepad and never ran. It is now in the handler, at the sound pause call 0x416f84.
 
+## GOG version (confirmed in game by the user)
+
+**In short:** GOG sells the same build of the game, without the encryption and with about 30 small edits of its own. Every
+address in these notes is valid there. Four of the edits clash with the mod, so it puts the original bytes back.
+
+`secondsight.EXE`, 5,484,544 bytes, same PE timestamp (2004-10-31) and layout, no `.bind` section. `.rdata` and `.data` are the same as in
+the Steam file; `.text` differs from the unlocked Steam code in 274 bytes. The whole test list gives the same results on both. [S]
+
+- Undone in `UndoGogEdits` (dllmain.cpp): movie clock 0x62fa43 (GOG keeps Timer.now in raw counter ticks and divides here; the mod's
+  timer counts in seconds, so movies would stand still), depth buffer 0x417670 / 0x417680 (always 8192x8192, 2 GB with 8 samples),
+  aspect 0x44975b (one of kAspectSites).
+- Replaced by the mod anyway: mode filter 0x4171b9 / 0x41720a (up to 7680 wide), timer 0x424422-0x424479 (more exact steps, no RDTSC).
+- Left in: 0x58392f (menu camera aspect W/H instead of 4/3), 0x4f01cb, 0x4f11bd, 0x4f1b56 (factor W/H instead of 4/3), limiter minimum
+  0x61c26e (1/60 instead of 1/61; the mod only looks at whether it is 0). The first four are among the leftovers under Display, so the
+  Steam version might gain from them too.
+- GOG's code sits in padding at 0x4027c3-0x402c3f, its scratch float at 0x8c8fd1 (used by nothing else).
+- GOG's `dinput8.dll` ("GOG.com Input wrapper", settings in dixi.ini) turns a controller into keys and mouse. The mod takes its place.
+
 ## Swapping controllers while playing (reconnecting confirmed in game by the user, switching between two controllers untested)
 
 **In short:** A wireless controller that switched off and on again stayed dead until the game was restarted, because
