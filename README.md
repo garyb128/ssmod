@@ -14,6 +14,7 @@ It's two files that you copy into the game folder. None of the game's own files 
 
 - **Any resolution and refresh rate**, in fullscreen, in a window, or in a borderless window that covers the screen.
 - **Proper widescreen.** You see more to the left and right, instead of a stretched picture.
+- **A PDA, lock-on crosshair and power effects with the right shape.** A wide screen used to stretch them.
 - **Adjustable field of view**, so you can see more (or less) around you in the normal camera and in first person.
 - **Fixed cameras that stay inside the room.** Some rooms are shown from a camera that doesn't move. On a wide screen it
   would show past the edge of the level, so the mod zooms it in slightly.

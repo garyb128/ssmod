@@ -16,6 +16,18 @@ static const uintptr_t kAspectSites[] = {
     0x4e0b7d, 0x4e0e36, 0x4e489d, 0x4e4b61, 0x4e50ba, 0x505b65, 0x506ff0, 0x507dda, 0x52be9c, 0x5c3c3b,
 };
 
+// Three things drawn over the level at a projected point: the Telekinesis glow (0x4f0190), the
+// marker on a psychic power's target (0x4f1170) and the gun's lock-on crosshair (0x4f1b40). They are
+// sized as a fraction of the picture's width, with the height times (H / W) * 4/3 to suit a stretched
+// 4:3 picture. Unstretched, that makes them too wide: the 4/3 becomes W / H, so they are as high as
+// wide, and the size shrinks by the width the picture gained, so they stay as big next to people.
+static float g_aspect = 4.0f / 3, g_glowSize = 0.25f, g_markerSize = 1.5f, g_crosshairSize = 0.5f;
+
+// The PDA has a camera of its own, fixed at 4:3.
+static void __cdecl hPdaProj(float *m, float, float fov, float zNear, float zFar) {
+    ((void(__cdecl *)(float *, float, float, float, float))0x616e00)(m, g_aspect, fov, zNear, zFar);
+}
+
 static int &ScreenW() { return Mem<int>(0x872500); }
 static int &ScreenH() { return Mem<int>(0x872504); }
 
@@ -395,7 +407,12 @@ __declspec(naked) static void hActorUpdate() {
 }
 
 void DisplayFrame() {
-    if (g_cfg.widescreen && ScreenW() > 0 && ScreenH() > 0) g_aspectK = 0.25f * ScreenW() / ScreenH();
+    if (g_cfg.widescreen && ScreenW() > 0 && ScreenH() > 0) {
+        g_aspect = (float)ScreenW() / ScreenH();
+        g_aspectK = 0.25f * g_aspect;
+        float k = 4 / (3 * g_aspect);
+        g_glowSize = 0.25f * k, g_markerSize = 1.5f * k, g_crosshairSize = 0.5f * k;
+    }
     // The near plane (float 0x875ed0, 0.15, read by every camera projection and the culling
     // frustum) is as wide as the picture, and the camera is kept off the walls for the 4:3
     // one. A wider view pokes its corners through walls beside the camera, so it is pulled in
@@ -583,7 +600,16 @@ void DisplayInit() {
     // Options-menu mode filter (5 hard-coded 4:3/5:4 sizes, 60-85 Hz): accept every mode.
     PatchBytes(0x4171b0, {0x8b, 0x44, 0x24, 0x0c, 0x83, 0xf8}, {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3});
 
-    if (g_cfg.widescreen)
+    if (g_cfg.widescreen) {
         for (uintptr_t site : kAspectSites)
             if (Check(site, {0xd8, 0x0d, 0x70, 0xcc, 0x7c, 0x00})) Set(site + 2, &g_aspectK);
+        for (uintptr_t site : {0x4f01cb, 0x4f11bd, 0x4f1b56})
+            if (Check(site, {0xd8, 0x0d, 0x7c, 0xad, 0x7d, 0x00})) Set(site + 2, &g_aspect);
+        if (Check(0x4f0976, {0xd8, 0x0d, 0xb0, 0x96, 0x88, 0x00})) Set(0x4f0978, &g_glowSize);
+        if (Check(0x4f15f0, {0xd8, 0x0d, 0x5c, 0xcc, 0x7c, 0x00})) Set(0x4f15f2, &g_markerSize);
+        for (uintptr_t site : {0x4f2033, 0x4f2084})
+            if (Check(site, {0xd8, 0x0d, 0xdc, 0xbd, 0x7c, 0x00})) Set(site + 2, &g_crosshairSize);
+        if (Check(0x4f2094, {0xd9, 0x05, 0xb8, 0x96, 0x88, 0x00})) Set(0x4f2096, &g_crosshairSize);
+        RetargetCall(0x583935, 0x616e00, hPdaProj);
+    }
 }

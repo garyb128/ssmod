@@ -62,7 +62,7 @@ of stretching. Text and icons are placed by counting pixels, which is why they s
 - Aspect: callers compute (H*[0x7ccc70]=1/3)/(W*[0x7ccc48]=1/4), SetCamProj 0x4433a0(near, far, aspect, fovDeg) multiplies
   by vpW/vpH, BuildProj 0x616e00; FOV is vertical. 21 `fmul [0x7ccc70]` sites (list in display.cpp) repointed to a
   float 0.25*W/H gives hor+. [V at title and profile menu, 16:9 and 16:10]
-- Leftovers [S]: menu camera aspect imm 0x583930 (4/3), 0x4a16ae/0x4a16df, overlay 0x4f01cb, 4/3 users 0x47f43f
+- Leftovers [S]: 0x4a16ae/0x4a16df, 4/3 users 0x47f43f
   0x4f4623 0x52a576 0x555577.
 - 2D: pixel-space XYZRHW via immediate mode Begin 0x40dcf0 / End 0x40e100 (vertex ptr 0x8daf00, count 0x8daf14,
   FVF flags 0x8dafa0, deferred list flag 0x8daf6c). Layout is ad hoc: x*W/512 helpers (0x615db0, 0x615e70, 0x615ea0,
@@ -547,20 +547,35 @@ controller.
 ## GOG version (confirmed in game by the user)
 
 **In short:** GOG sells the same build of the game, without the encryption and with about 30 small edits of its own. Every
-address in these notes is valid there. Four of the edits clash with the mod, so it puts the original bytes back.
+address in these notes is valid there. The mod puts the original bytes back where an edit clashes with it or where it has a better fix.
 
 `secondsight.EXE`, 5,484,544 bytes, same PE timestamp (2004-10-31) and layout, no `.bind` section. `.rdata` and `.data` are the same as in
 the Steam file; `.text` differs from the unlocked Steam code in 274 bytes. The whole test list gives the same results on both. [S]
 
 - Undone in `UndoGogEdits` (dllmain.cpp): movie clock 0x62fa43 (GOG keeps Timer.now in raw counter ticks and divides here; the mod's
   timer counts in seconds, so movies would stand still), depth buffer 0x417670 / 0x417680 (always 8192x8192, 2 GB with 8 samples),
-  aspect 0x44975b (one of kAspectSites).
+  aspect 0x44975b (one of kAspectSites), and the four places in the next section.
 - Replaced by the mod anyway: mode filter 0x4171b9 / 0x41720a (up to 7680 wide), timer 0x424422-0x424479 (more exact steps, no RDTSC).
-- Left in: 0x58392f (menu camera aspect W/H instead of 4/3), 0x4f01cb, 0x4f11bd, 0x4f1b56 (factor W/H instead of 4/3), limiter minimum
-  0x61c26e (1/60 instead of 1/61; the mod only looks at whether it is 0). The first four are among the leftovers under Display, so the
-  Steam version might gain from them too.
+- Left in: limiter minimum 0x61c26e (1/60 instead of 1/61; the mod only looks at whether it is 0).
 - GOG's code sits in padding at 0x4027c3-0x402c3f, its scratch float at 0x8c8fd1 (used by nothing else).
 - GOG's `dinput8.dll` ("GOG.com Input wrapper", settings in dixi.ini) turns a controller into keys and mouse. The mod takes its place.
+
+## PDA, lock-on crosshair and power effects on wide screens (offline tests only so far)
+
+**In short:** On a wide screen the PDA, the gun's lock-on crosshair, the marker on a psychic power's target and the
+Telekinesis glow were still stretched. GOG had corrected their shape, but made all except the PDA too big. The mod now
+gives them the right shape and the size they have at 4:3, on both versions.
+
+[S]: disassembly, and the built DLL run over memory dumps of both versions: the game's own draw functions at seven resolutions.
+
+- PDA draw 0x583860 has its own camera, 60 degrees and 4/3 (`push` at 0x58392f). `hPdaProj` replaces the projection call 0x583935 and passes W/H.
+- Telekinesis glow 0x4f0190 (texture 0x232 g2tkglow), power target marker 0x4f1170 (0x245 psiinner, 0x246 psiouter), lock-on crosshair
+  0x4f1b40 (0x241..0x244 g2guntarget*). All three project a point with 0x4e7bd0 and draw in a space that is 1 wide and H/W high, so its
+  units are square. Sizes are a fraction of the width: size x size * (H/W * 4/3). That suits a stretched 4:3 picture only.
+- At 16:9, against 4:3 and measured in picture heights: before, 1.33 wide and 1.00 high. GOG (4/3 replaced by W/H), 1.33 and 1.33. Now 1.00 and 1.00:
+  GOG's factor, with the size constants (0x4f0976 0.25, 0x4f15f0 1.5, 0x4f2033 / 0x4f2084 / 0x4f2094 0.5) multiplied by (4/3) / (W/H).
+- With Widescreen=0 all four stay as the original has them, on GOG too.
+- 0x4a16ae / 0x4a16df (4/3 in the front end's own camera) is left alone; GOG leaves it too.
 
 ## Original disc release (not supported)
 
