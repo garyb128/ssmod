@@ -443,6 +443,33 @@ All addresses are for this build. Tags: [V] verified in game, [S] static analysi
   buzz only when pumped, does not either: the motor kept going until the game was back in front. The stop in bbd2c0d sat in
   MergeGamepad and never ran. It is now in the handler, at the sound pause call 0x416f84.
 
+## Restored: carrying bodies (confirmed in game by the user: darts, carrying, dying while carrying, guards attacking)
+
+`src/carry.cpp`. [S]: disassembly, and the built DLL run over a memory dump with stand-ins for level geometry and poses.
+
+- The game has prompts 0x272/0x273, handler 0x5a66d0, arrival 0x5bd640, body states 0x5da410 (struct from 0x5d9850), carried
+  behaviour (0x48e9a0, substate 3) and drop 0x5b4670. It still searches for a lying man every frame (0x5a4482-0x5a4681) and
+  throws the result away. Only the store of action 0x1a was missing.
+- Offered on slot A (action), not B (crouch); the nearest man not behind a wall. Drop stays on B (0x5a39b8).
+- Player +0x10 bit 0x100000 = carrying; character +4 = the man.
+- **Weapon**: the walk to him holsters with flag 2, which forgets the gun (0x5a8150); flag 4 remembers it (0x5a81a0). The redraw
+  at 0x5c0f06 is held back while carrying, and so are the weapon keys (0x52d9ee).
+- **Doors**: hinged ones (type 0x14) are used through 0x5e4190 and given a hinge speed, without John's push animation: the man only
+  follows him while no such animation plays. Not switches, lifts, computers, nor hatches (0x16).
+- **hPlayerUpdate** (0x546018): drops him for scenes and any state but 2, 8, 0x20; clears the flag if he is gone; frees a man
+  whose lift never happened. 0x5b47f1 used stack garbage as his speed when falling or dying.
+- **Who**: 21 kinds of guard and the 5 of the street gang (class 0x100), by character +0x18e. Not level 60 (0x563248 counts sleepers). Not dead bodies: recycled at ten.
+- **Darts**: the user's agent in level 68 was dead, not asleep. Both dart guns do damage kind 0x32 (0x88cf04, 0x88df0c); at drug level
+  0.8, 0x485a84 lets only kind 0x30 pass out (0x478b00), 0x32 dies (0x5df000) and becomes a corpse object. No gun has 0x30. hDrug
+  (0x485a7e) sends the kinds that can be carried down the 0x30 branch and marks them 0x132 in +0xa74; hWake (0x48ee57, time is up)
+  kills them as a second dart would (0x48abd5), so scripts still get their death. The weapon table is left alone: level code
+  compares with 0x32 (0x557ab7, 0x5598b6). A body hit takes about 7 s to work, a head hit is immediate.
+- **Guards held back** (seen in game): their "comrade in my way" test 0x47e630 skips only men in a lying pose (0x47e747), and the poses
+  on John's shoulder (0x175..0x17c) are not marked as one: no shot from 12 of 24 sides, no blow from 10. hLying says he lies.
+  Punches and kicks count only if they meet their target first (0x5f4471), and the carried man took half: hBlow adds 0x200, the
+  game's own "not the man John holds". Hostages are untouched. Bullets still hit the carried man; he keeps 0.7 health (0x48ac10).
+- He stays down 30 s at least after a drop (stock 3 s, shared constant 0x7ccff0, so the two operands are redirected).
+
 ## Restored: radar, boss lines, John's remarks, lens rain, music dip, disconnect pause (radar confirmed in game by the user, the rest untested)
 
 All in `src/restore.cpp` but the pause (`GamepadFrame`). [S] throughout: disassembly, and the built DLL run over a memory dump.

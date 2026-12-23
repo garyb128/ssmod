@@ -223,6 +223,7 @@ static void MurmurInit() {
 
 void RestoreInit() {
     if (g_cfg.radar) RadarInit();
+    if (g_cfg.carryBodies) CarryInit();
     if (g_cfg.rainOnLens) RainInit();
     if (g_cfg.murmurs) MurmurInit();
     if (g_cfg.johnLines) {

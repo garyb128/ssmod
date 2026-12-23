@@ -31,6 +31,7 @@ One DLL dropped next to the game. No game files are modified or included.
 
 **Restored** (left in the PC version but never used; each has a switch in `ssmod.ini`)
 - Stealth radar in the top right corner: walls, guards and what they can see (`Radar`, off by default)
+- Knocked-out guards can be picked up, carried and hidden (`CarryBodies`, off by default). Tranquilliser darts, which kill in the original, then make most of them pass out first
 - The psychic soldier's lines for when his shield breaks
 - John's remarks during the same fight. The recordings are the game's own, the timing is the mod's
 - Raindrops on the camera in the rain levels

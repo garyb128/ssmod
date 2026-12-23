@@ -114,6 +114,7 @@ static void LoadConfig() {
     g_cfg.johnLines = I("Restored", "JohnFightLines", 1) != 0;
     g_cfg.rainOnLens = I("Restored", "RainOnLens", 1) != 0;
     g_cfg.murmurs = I("Restored", "PatientMurmurs", 1) != 0;
+    g_cfg.carryBodies = I("Restored", "CarryBodies", 0) != 0;
     g_cfg.musicDip = F("Restored", "MusicDip", "1.0");
     g_cfg.padLog = I("Debug", "PadLog", 0) != 0;
 }
